@@ -8,7 +8,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -69,7 +74,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -121,6 +128,7 @@ import com.example.earlyreader.ui.welcome.navStateFromSaved
 import com.example.earlyreader.ui.welcome.speechNote
 import com.example.earlyreader.ui.welcome.toSaved
 import com.example.earlyreader.ui.welcome.welcomeProgressLine
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -1330,6 +1338,33 @@ fun calculateTrackedWordIndex(progress: Float, wordCount: Int): Int {
     return ((clamped * wordCount).toInt()).coerceIn(0, wordCount - 1)
 }
 
+/**
+ * Maps a normalized bar [progress] (0..1) to a word index with a hysteresis dead-zone
+ * around word boundaries so a slightly wobbly finger near an edge does not flicker rapidly
+ * between two adjacent words or stutter speech.
+ */
+fun calculateTrackedIndexWithHysteresis(
+    progress: Float,
+    wordCount: Int,
+    currentIndex: Int,
+    hysteresis: Float = 0.08f,
+): Int {
+    if (wordCount <= 1) return 0
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    val clampedCurrent = currentIndex.coerceIn(0, wordCount - 1)
+    if (clampedProgress <= 0f) return 0
+    if (clampedProgress >= 1f) return wordCount - 1
+
+    val margin = hysteresis.coerceIn(0f, 0.45f)
+    val scaled = clampedProgress * wordCount
+    val lowerEdge = clampedCurrent.toFloat() - margin
+    val upperEdge = (clampedCurrent + 1).toFloat() + margin
+    if (scaled >= lowerEdge && scaled < upperEdge) {
+        return clampedCurrent
+    }
+    return scaled.toInt().coerceIn(0, wordCount - 1)
+}
+
 fun calculateSnappedTrackProgress(wordIndex: Int, wordCount: Int): Float {
     if (wordCount <= 1) return 1f
     val clampedIdx = wordIndex.coerceIn(0, wordCount - 1)
@@ -1416,7 +1451,6 @@ fun TrackToReadScreen(
     onNextStory: () -> Unit = {},
 ) {
     var pageIndex by rememberSaveable { mutableIntStateOf(0) }
-    var trackProgress by rememberSaveable { mutableFloatStateOf(0f) }
     var trackedWordIndex by rememberSaveable { mutableIntStateOf(0) }
     // The furthest word reached on this page (see limitTrackedWordIndex); also decides when a chip's picture shows.
     var reachedWordIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -1425,10 +1459,40 @@ fun TrackToReadScreen(
     var showReward by rememberSaveable { mutableStateOf(false) }
     // Counts "Track again" so the page returns to the top (and the old read-aloud is dropped) even on the same page.
     var attempt by rememberSaveable { mutableIntStateOf(0) }
+    var isDraggingBar by remember { mutableStateOf(false) }
 
     val coroutineScope = rememberCoroutineScope()
     val currentPage = story.pages[pageIndex % story.pages.size]
     val wordCount = currentPage.words.size
+
+    // Driven via Animatable so active finger drag snaps 1:1 with zero lag, while release / chip taps
+    // settle smoothly with a spring — and visualProgress.value is ONLY read in draw/offset lambdas
+    // so dragging never recomposes the FlowRow of words.
+    val visualProgress = remember {
+        Animatable(
+            when {
+                pageCompleted -> 1f
+                trackedWordIndex <= 0 -> 0f
+                else -> calculateSnappedTrackProgress(trackedWordIndex, wordCount)
+            },
+        )
+    }
+    val settleSpring = remember {
+        spring<Float>(
+            dampingRatio = 0.82f,
+            stiffness = Spring.StiffnessMedium,
+        )
+    }
+    val snapVisualProgress: (Float) -> Unit = { target ->
+        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            visualProgress.snapTo(target.coerceIn(0f, 1f))
+        }
+    }
+    val settleVisualProgress: (Float) -> Unit = { target ->
+        coroutineScope.launch {
+            visualProgress.animateTo(target.coerceIn(0f, 1f), animationSpec = settleSpring)
+        }
+    }
 
     // In Speak Words mode the finished page is read aloud once its last word has been said. That wait is cancelled
     // whenever the child moves on, tracks again or asks for the sentence themselves, so an old sentence is never
@@ -1448,42 +1512,62 @@ fun TrackToReadScreen(
 
     // mayAdvance is false for a quick repeat tap (see trackMayAdvance): the tracker then stays within the words
     // already reached instead of stepping on to a new one.
-    val updateTrackProgress: (Float, TrackSource, Boolean) -> Unit = { rawProgress, source, mayAdvance ->
-        if (wordCount > 0) {
-            val clamped = rawProgress.coerceIn(0f, 1f)
-            val prevIdx = trackedWordIndex
-            val nextIdx = trackNextIndex(calculateTrackedWordIndex(clamped, wordCount), reachedWordIndex, mayAdvance)
-            trackedWordIndex = nextIdx
-            trackProgress = calculateSnappedTrackProgress(nextIdx, wordCount)
-            if (nextIdx > reachedWordIndex) {
-                reachedWordIndex = nextIdx
-                lastAdvanceMs = SystemClock.uptimeMillis()
-            }
+    val updateTrackProgress: (Float, TrackSource, Boolean, Boolean, Boolean) -> Unit =
+        { rawProgress, source, mayAdvance, liveDrag, useHysteresis ->
+            if (wordCount > 0) {
+                val clamped = rawProgress.coerceIn(0f, 1f)
+                val prevIdx = trackedWordIndex
+                val desiredIdx = if (useHysteresis) {
+                    calculateTrackedIndexWithHysteresis(clamped, wordCount, prevIdx)
+                } else {
+                    calculateTrackedWordIndex(clamped, wordCount)
+                }
+                val nextIdx = trackNextIndex(desiredIdx, reachedWordIndex, mayAdvance)
+                if (nextIdx != prevIdx) {
+                    trackedWordIndex = nextIdx
+                }
+                if (nextIdx > reachedWordIndex) {
+                    reachedWordIndex = nextIdx
+                    lastAdvanceMs = SystemClock.uptimeMillis()
+                }
 
-            val wordChanged = nextIdx != prevIdx || source == TrackSource.CHIP
-            if (wordChanged && speakWhenTracked) {
-                val word = currentPage.words[nextIdx]
-                val cleanSpoken = word.text.trimEnd('.', '!', '?', ',')
-                onSpeakWord(cleanSpoken)
-            }
+                val wordChanged = nextIdx != prevIdx || source == TrackSource.CHIP
+                if (wordChanged && speakWhenTracked) {
+                    val word = currentPage.words[nextIdx]
+                    val cleanSpoken = word.text.trimEnd('.', '!', '?', ',')
+                    onSpeakWord(cleanSpoken)
+                }
 
-            // Only the bar can finish the page, and only by arriving at the last word the allowed way.
-            if (!pageCompleted && source == TrackSource.BAR && nextIdx == wordCount - 1) {
-                pageCompleted = true
-                trackProgress = 1f
-                showReward = true
-                // Recorded now, not only when the screen next recomposes (idempotent: a story counts once).
-                if (pageIndex == story.pages.size - 1) onStoryCompleted()
-                if (speakWhenTracked) {
-                    cancelSentenceRead()
-                    sentenceRead[0] = coroutineScope.launch {
-                        onAwaitSpeech()
-                        onSpeakSentence(currentPage.fullSentence)
+                // Only the bar can finish the page, and only by arriving at the last word the allowed way.
+                if (!pageCompleted && source == TrackSource.BAR && nextIdx == wordCount - 1) {
+                    pageCompleted = true
+                    showReward = true
+                    // Recorded now, not only when the screen next recomposes (idempotent: a story counts once).
+                    if (pageIndex == story.pages.size - 1) onStoryCompleted()
+                    if (speakWhenTracked) {
+                        cancelSentenceRead()
+                        sentenceRead[0] = coroutineScope.launch {
+                            onAwaitSpeech()
+                            onSpeakSentence(currentPage.fullSentence)
+                        }
                     }
+                }
+
+                if (liveDrag) {
+                    // Track the child's finger 1:1 while clamping past the allowed frontier so a stray jump
+                    // cannot visually teleport past the next word.
+                    val maxDragFrac = if (reachedWordIndex >= wordCount - 1) {
+                        1f
+                    } else {
+                        ((reachedWordIndex + 1).coerceAtMost(wordCount - 1) + 1f) / wordCount.toFloat()
+                    }
+                    snapVisualProgress(clamped.coerceAtMost(maxDragFrac))
+                } else {
+                    val snapped = if (pageCompleted) 1f else calculateSnappedTrackProgress(nextIdx, wordCount)
+                    settleVisualProgress(snapped)
                 }
             }
         }
-    }
 
     // Finishing the last page completes the story, however the child leaves (Next story, or a tab).
     LaunchedEffect(pageCompleted, pageIndex) {
@@ -1612,11 +1696,9 @@ fun TrackToReadScreen(
             Spacer(modifier = Modifier.height(14.dp))
 
             var barWidthPx by remember { mutableIntStateOf(0) }
-            val animatedProgress by animateFloatAsState(targetValue = trackProgress.coerceIn(0f, 1f), label = "trackJump")
             val thumbWidth = ThumbWidth
             val thumbHeight = ThumbHeight
             val thumbWidthPx = with(LocalDensity.current) { thumbWidth.toPx() }
-            val thumbOffsetPx = trackThumbOffsetPx(barWidthPx, thumbWidthPx, animatedProgress)
             val tickIntervals = (wordCount - 1).coerceAtLeast(1)
 
             Row(
@@ -1644,12 +1726,59 @@ fun TrackToReadScreen(
                             val isPassed = pageCompleted || idx < reachedWordIndex
                             val isTricky = word.sight
 
+                            val wordColor by animateColorAsState(
+                                targetValue = when {
+                                    isActive -> TextDark
+                                    isDone -> VioletPrimary
+                                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
+                                },
+                                animationSpec = tween(durationMillis = 140),
+                                label = "wordTextColor",
+                            )
+                            val underlineColor by animateColorAsState(
+                                targetValue = if (isActive) WarmAccent else Color.Transparent,
+                                animationSpec = tween(durationMillis = 140),
+                                label = "wordUnderlineColor",
+                            )
+                            val picAlpha by animateFloatAsState(
+                                targetValue = if (isPassed) 1f else 0f,
+                                animationSpec = tween(durationMillis = 160),
+                                label = "wordPicAlpha",
+                            )
+                            val pillBg by animateColorAsState(
+                                targetValue = when {
+                                    isTricky && (isActive || isDone) -> Color(0xFFF97316)
+                                    isTricky -> Color(0xFFFFEDD5)
+                                    isActive -> TextDark
+                                    isDone -> VioletPrimary
+                                    else -> Color.White
+                                },
+                                animationSpec = tween(durationMillis = 140),
+                                label = "wordPillBg",
+                            )
+                            val pillBorder by animateColorAsState(
+                                targetValue = when {
+                                    isTricky -> Color(0xFFFB923C)
+                                    isActive -> TextDark
+                                    isDone -> VioletPrimary
+                                    else -> Color(0xFFCBD5E1)
+                                },
+                                animationSpec = tween(durationMillis = 140),
+                                label = "wordPillBorder",
+                            )
+
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
                                     .padding(horizontal = 5.dp, vertical = 2.dp)
                                     .clickable {
-                                        updateTrackProgress((idx + 0.5f) / wordCount.toFloat(), TrackSource.CHIP, true)
+                                        updateTrackProgress(
+                                            (idx + 0.5f) / wordCount.toFloat(),
+                                            TrackSource.CHIP,
+                                            true,
+                                            false,
+                                            false,
+                                        )
                                     }
                                     .padding(horizontal = 2.dp, vertical = 2.dp)
                                     .semantics {
@@ -1660,16 +1789,16 @@ fun TrackToReadScreen(
                                         }
                                     },
                             ) {
-                                // Word text with active bottom underline and picture
+                                // Word text with active bottom underline and picture (0dp layout shift)
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
                                         .drawBehind {
-                                            if (isActive) {
+                                            if (underlineColor.alpha > 0.01f) {
                                                 val strokeWidth = 3.5.dp.toPx()
                                                 val y = size.height - strokeWidth / 2f
                                                 drawLine(
-                                                    color = WarmAccent,
+                                                    color = underlineColor,
                                                     start = Offset(0f, y),
                                                     end = Offset(size.width, y),
                                                     strokeWidth = strokeWidth,
@@ -1684,38 +1813,20 @@ fun TrackToReadScreen(
                                             fontSize = 24.sp,
                                             modifier = Modifier
                                                 .padding(end = 4.dp)
-                                                .alpha(if (isPassed) 1f else 0f),
+                                                .graphicsLayer { alpha = picAlpha },
                                         )
                                     }
                                     Text(
                                         text = word.text,
                                         fontSize = 26.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = when {
-                                            isActive -> TextDark
-                                            isDone -> VioletPrimary
-                                            else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
-                                        },
+                                        color = wordColor,
                                     )
                                 }
 
                                 Spacer(modifier = Modifier.height(4.dp))
 
                                 // Dedicated Per-Word Pill Capsule directly underneath the word
-                                val pillBg = when {
-                                    isTricky && (isActive || isDone) -> Color(0xFFF97316)
-                                    isTricky -> Color(0xFFFFEDD5)
-                                    isActive -> TextDark
-                                    isDone -> VioletPrimary
-                                    else -> Color.White
-                                }
-                                val pillBorder = when {
-                                    isTricky -> Color(0xFFFB923C)
-                                    isActive -> TextDark
-                                    isDone -> VioletPrimary
-                                    else -> Color(0xFFCBD5E1)
-                                }
-
                                 Box(
                                     modifier = Modifier
                                         .widthIn(min = 40.dp)
@@ -1730,7 +1841,7 @@ fun TrackToReadScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    // Stepped Word-to-Word Jumping Tracker Bar with Pointed Thumb
+                    // Smooth 1:1 Finger-Tracking Bar with Spring Settle & Pointed Thumb
                     Box(
                         modifier = Modifier
                             .widthIn(max = 380.dp)
@@ -1746,35 +1857,60 @@ fun TrackToReadScreen(
                                     val pointerId = down.id
                                     // The bar owns the gesture, so a parent that scrolls vertically never takes it over.
                                     down.consume()
-                                    if (barWidthPx > 0) {
-                                        // The first touch may only step on to a new word if the last advance was a
-                                        // moment ago (so repeated taps cannot finish the page); see trackMayAdvance.
-                                        val mayStep = trackMayAdvance(
-                                            isFirstTouch = true,
-                                            dragged = false,
-                                            nowMs = down.uptimeMillis,
-                                            lastAdvanceMs = lastAdvanceMs,
-                                        )
-                                        updateTrackProgress(down.position.x / barWidthPx.toFloat(), TrackSource.BAR, mayStep)
-                                    }
-                                    var dragged = false
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                                        if (!change.pressed) break
-                                        change.consume()
-                                        if (abs(change.position.x - down.position.x) > viewConfiguration.touchSlop) dragged = true
+                                    isDraggingBar = true
+                                    try {
                                         if (barWidthPx > 0) {
-                                            // A real drag keeps moving on, at most one new word per 80 ms; a wobbling
-                                            // finger on a tap does not move on at all (see trackMayAdvance).
+                                            // The first touch may only step on to a new word if the last advance was a
+                                            // moment ago (so repeated taps cannot finish the page); see trackMayAdvance.
                                             val mayStep = trackMayAdvance(
-                                                isFirstTouch = false,
-                                                dragged = dragged,
-                                                nowMs = change.uptimeMillis,
+                                                isFirstTouch = true,
+                                                dragged = false,
+                                                nowMs = down.uptimeMillis,
                                                 lastAdvanceMs = lastAdvanceMs,
                                             )
-                                            updateTrackProgress(change.position.x / barWidthPx.toFloat(), TrackSource.BAR, mayStep)
+                                            updateTrackProgress(
+                                                down.position.x / barWidthPx.toFloat(),
+                                                TrackSource.BAR,
+                                                mayStep,
+                                                true,
+                                                false,
+                                            )
                                         }
+                                        var dragged = false
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                            if (!change.pressed) break
+                                            change.consume()
+                                            if (abs(change.position.x - down.position.x) > viewConfiguration.touchSlop) {
+                                                dragged = true
+                                            }
+                                            if (barWidthPx > 0) {
+                                                // A real drag keeps moving on, at most one new word per 80 ms; a wobbling
+                                                // finger on a tap does not move on at all (see trackMayAdvance).
+                                                val mayStep = trackMayAdvance(
+                                                    isFirstTouch = false,
+                                                    dragged = dragged,
+                                                    nowMs = change.uptimeMillis,
+                                                    lastAdvanceMs = lastAdvanceMs,
+                                                )
+                                                updateTrackProgress(
+                                                    change.position.x / barWidthPx.toFloat(),
+                                                    TrackSource.BAR,
+                                                    mayStep,
+                                                    true,
+                                                    true,
+                                                )
+                                            }
+                                        }
+                                    } finally {
+                                        isDraggingBar = false
+                                        val settleTarget = if (pageCompleted) {
+                                            1f
+                                        } else {
+                                            calculateSnappedTrackProgress(trackedWordIndex, wordCount)
+                                        }
+                                        settleVisualProgress(settleTarget)
                                     }
                                 }
                             }
@@ -1790,17 +1926,30 @@ fun TrackToReadScreen(
                                 )
                                 setProgress(action = { target ->
                                     val stepTo = accessibilityStepIndex(trackedWordIndex, wordCount, target)
-                                    updateTrackProgress((stepTo + 0.5f) / wordCount.toFloat(), TrackSource.BAR, true)
+                                    updateTrackProgress(
+                                        (stepTo + 0.5f) / wordCount.toFloat(),
+                                        TrackSource.BAR,
+                                        true,
+                                        false,
+                                        false,
+                                    )
                                     true
                                 })
                             },
                     ) {
-                        // Stepped progress fill jumping from word stop to word stop
+                        // Draw-phase progress fill (zero recomposition & zero layout pass per drag frame)
                         Box(
                             modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(animatedProgress)
-                                .background(VioletPrimary),
+                                .fillMaxSize()
+                                .drawBehind {
+                                    val fraction = visualProgress.value.coerceIn(0f, 1f)
+                                    if (fraction > 0f) {
+                                        drawRect(
+                                            color = VioletPrimary,
+                                            size = Size(size.width * fraction, size.height),
+                                        )
+                                    }
+                                },
                         )
 
                         // Word stop tick dividers
@@ -1825,11 +1974,17 @@ fun TrackToReadScreen(
                             }
                         }
 
-                        // Stepped pointed thumb jumping from word stop to word stop pointing directly up at the word
+                        // Pointed thumb tracking 1:1 in placement phase (zero recomposition per frame)
                         FingerSliderThumb(
+                            isDragging = isDraggingBar,
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
-                                .offset { IntOffset(thumbOffsetPx, 0) }
+                                .offset {
+                                    IntOffset(
+                                        trackThumbOffsetPx(barWidthPx, thumbWidthPx, visualProgress.value),
+                                        0,
+                                    )
+                                }
                                 .size(width = thumbWidth, height = thumbHeight),
                         )
                     }
@@ -1843,11 +1998,11 @@ fun TrackToReadScreen(
                 Surface(
                     onClick = {
                         pageIndex++
-                        trackProgress = 0f
                         trackedWordIndex = 0
                         reachedWordIndex = 0
                         pageCompleted = false
                         showReward = false
+                        snapVisualProgress(0f)
                     },
                     enabled = checkEnabled,
                     shape = RoundedCornerShape(16.dp),
@@ -1882,12 +2037,12 @@ fun TrackToReadScreen(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            trackProgress = 0f
                             trackedWordIndex = 0
                             reachedWordIndex = 0
                             pageCompleted = false
                             showReward = false
                             attempt++
+                            snapVisualProgress(0f)
                         },
                         modifier = Modifier.height(52.dp),
                     ) {
@@ -1898,11 +2053,11 @@ fun TrackToReadScreen(
                         Button(
                             onClick = {
                                 pageIndex++
-                                trackProgress = 0f
                                 trackedWordIndex = 0
                                 reachedWordIndex = 0
                                 pageCompleted = false
                                 showReward = false
+                                snapVisualProgress(0f)
                             },
                             modifier = Modifier.height(52.dp),
                         ) {

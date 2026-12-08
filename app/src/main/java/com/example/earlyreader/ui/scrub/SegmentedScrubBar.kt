@@ -1,6 +1,7 @@
 package com.example.earlyreader.ui.scrub
 
 import android.os.SystemClock
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -157,9 +158,18 @@ val PointedThumbShape = GenericShape { size, _ ->
 fun FingerSliderThumb(
     modifier: Modifier = Modifier,
     isPulsing: Boolean = false,
+    isDragging: Boolean = false,
 ) {
-    val scale = if (isPulsing) 1.25f else 1f
-    val animatedScale by animateFloatAsState(targetValue = scale, label = "thumbScale")
+    val scale = when {
+        isPulsing -> 1.25f
+        isDragging -> 1.06f
+        else -> 1f
+    }
+    val animatedScale by animateFloatAsState(
+        targetValue = scale,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        label = "thumbScale",
+    )
 
     Box(
         modifier = modifier

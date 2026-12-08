@@ -910,4 +910,37 @@ class ScrubBarModelTest {
             }
         }
     }
+
+    @Test
+    fun testCalculateTrackedIndexWithHysteresis() {
+        val words = 5 // each word slice is 0.20 wide; default hysteresis 0.08 => +/-0.016 in progress space
+
+        // 1. Dead-zone stability near upper boundary of word 1 ([0.20, 0.40])
+        // Scaled boundary is 2.0; upperEdge is 2.08 => progress 0.416
+        assertEquals(1, calculateTrackedIndexWithHysteresis(progress = 0.400f, wordCount = words, currentIndex = 1))
+        assertEquals(1, calculateTrackedIndexWithHysteresis(progress = 0.415f, wordCount = words, currentIndex = 1))
+
+        // 2. Forward crossing once past hysteresis margin
+        assertEquals(2, calculateTrackedIndexWithHysteresis(progress = 0.417f, wordCount = words, currentIndex = 1))
+
+        // 3. Dead-zone stability when finger wobbles slightly back across boundary after entering word 2
+        // Lower edge of word 2 is 2.0 - 0.08 = 1.92 => progress 0.384
+        assertEquals(2, calculateTrackedIndexWithHysteresis(progress = 0.400f, wordCount = words, currentIndex = 2))
+        assertEquals(2, calculateTrackedIndexWithHysteresis(progress = 0.385f, wordCount = words, currentIndex = 2))
+
+        // 4. Backward crossing once genuinely past hysteresis margin
+        assertEquals(1, calculateTrackedIndexWithHysteresis(progress = 0.383f, wordCount = words, currentIndex = 2))
+
+        // 5. Edge clamping: 0f and <= 0f always resolve to 0; 1f and >= 1f always resolve to last word
+        assertEquals(0, calculateTrackedIndexWithHysteresis(progress = 0f, wordCount = words, currentIndex = 1))
+        assertEquals(0, calculateTrackedIndexWithHysteresis(progress = -0.25f, wordCount = words, currentIndex = 3))
+        assertEquals(4, calculateTrackedIndexWithHysteresis(progress = 1f, wordCount = words, currentIndex = 3))
+        assertEquals(4, calculateTrackedIndexWithHysteresis(progress = 1.5f, wordCount = words, currentIndex = 0))
+
+        // 6. Degenerate word counts and out-of-range currentIndex clamp safely
+        assertEquals(0, calculateTrackedIndexWithHysteresis(progress = 0.5f, wordCount = 0, currentIndex = 0))
+        assertEquals(0, calculateTrackedIndexWithHysteresis(progress = 0.5f, wordCount = 1, currentIndex = 0))
+        assertEquals(0, calculateTrackedIndexWithHysteresis(progress = 0.1f, wordCount = words, currentIndex = -2))
+        assertEquals(4, calculateTrackedIndexWithHysteresis(progress = 0.9f, wordCount = words, currentIndex = 99))
+    }
 }
