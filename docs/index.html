@@ -167,9 +167,20 @@
   .floating-check-btn:active:not(:disabled) {
     transform: scale(0.96);
   }
+  .track-stage {
+    position: relative;
+    width: 100%;
+    padding: 2px 4px 54px;
+    border-radius: 16px;
+    touch-action: none;
+    user-select: none;
+    cursor: pointer;
+    box-sizing: border-box;
+  }
+  .track-stage:focus-visible { outline: 3px solid var(--text-dark); outline-offset: 3px; }
   .track-chips {
-    display: flex; flex-wrap: wrap; gap: 8px 14px; justify-content: center;
-    width: 100%; user-select: none; margin-bottom: 6px;
+    display: flex; flex-wrap: wrap; row-gap: 54px; column-gap: 14px; justify-content: center;
+    width: 100%; user-select: none;
   }
   /* Per-word column containing word text above and dedicated pill capsule below */
   .track-chip {
@@ -194,45 +205,79 @@
   }
 
   .word-pill {
+    position: relative; overflow: hidden;
     width: 100%; min-width: 56px; height: 16px; border-radius: 8px;
     background: white; border: 2.5px solid #CBD5E1; box-sizing: border-box;
-    transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    transition: border-color 0.15s ease, opacity 0.15s ease;
+  }
+  .word-pill-fill {
+    position: absolute; inset: 0;
+    background: var(--violet);
+    transform-origin: left center;
+    transform: scaleX(0);
+    will-change: transform;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.15s ease;
   }
   .track-chip.active .word-pill {
-    background: var(--text-dark); border-color: var(--text-dark);
+    border-color: var(--text-dark);
+  }
+  .track-chip.active .word-pill-fill {
+    background: var(--text-dark);
   }
   .track-chip.done .word-pill {
-    background: var(--violet); border-color: var(--violet);
+    border-color: var(--violet);
+  }
+  .track-chip.done .word-pill-fill {
+    background: var(--violet);
   }
   .track-chip.tricky .word-pill {
     background: #FFEDD5; border: 2.5px solid #FB923C;
   }
   .track-chip.tricky.active .word-pill,
   .track-chip.tricky.done .word-pill {
-    background: #F97316; border-color: #F97316;
+    border-color: #F97316;
+  }
+  .track-chip.tricky .word-pill-fill {
+    background: #F97316;
   }
   /* A chip's picture only shows once the tracker has passed that word, so it never gives the word away.
      It always keeps its space (visibility, not display), so nothing shifts when it appears. */
   .track-chip .pic { font-size: 1.8rem; visibility: hidden; opacity: 0; transition: opacity 0.16s ease; }
   .track-chip.passed .pic { visibility: visible; opacity: 1; }
-  .track-bar {
-    width: 100%; max-width: 380px; height: 56px; border-radius: 28px; background: var(--segment-empty);
-    position: relative; overflow: hidden; touch-action: none; cursor: pointer; user-select: none;
-    box-shadow: inset 0 0 0 2px var(--violet); margin-bottom: 10px;
-  }
-  .track-bar:focus-visible { outline: 3px solid var(--text-dark); outline-offset: 3px; }
-  .track-bar-fill {
-    position: absolute; top: 0; left: 0; bottom: 0; width: 100%;
-    background: var(--violet); border-radius: 28px;
-    transform: translate3d(-100%, 0, 0);
+  .track-finger-thumb {
+    position: absolute; top: 0; left: 0;
+    width: 52px; height: 40px;
+    border-radius: 12px; background: white; border: 2.5px solid var(--text-dark);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.18); pointer-events: none;
+    display: inline-flex; align-items: center; justify-content: center;
+    user-select: none; box-sizing: border-box; z-index: 2;
+    transform: translate3d(0px, 0px, 0);
     will-change: transform;
-    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.15s ease, opacity 0.15s ease;
   }
-  .track-bar-ticks { position: absolute; inset: 0; display: flex; pointer-events: none; }
-  .track-bar-ticks .tick { flex: 1 1 0; border-right: 2px solid rgba(255,255,255,0.5); }
-  .track-bar-ticks .tick:last-child { border-right: none; }
+  .track-finger-thumb::before {
+    content: "";
+    position: absolute;
+    top: -7px;
+    left: 50%;
+    transform: translateX(-50%) rotate(45deg);
+    width: 11px;
+    height: 11px;
+    background: white;
+    border-top: 2.5px solid var(--text-dark);
+    border-left: 2.5px solid var(--text-dark);
+    border-top-left-radius: 3px;
+  }
+  .track-stage.is-dragging .track-finger-thumb,
+  .track-stage.is-dragging .word-pill-fill,
+  .track-stage.no-transition .track-finger-thumb,
+  .track-stage.no-transition .word-pill-fill {
+    transition: none;
+  }
+  .track-stage.is-dragging .track-finger-thumb {
+    box-shadow: 0 6px 16px rgba(0,0,0,0.24);
+  }
   .pointed-thumb,
-  .track-bar-thumb,
   .thumb {
     position: absolute; top: 50%; width: 56px; height: 48px; margin-top: -24px; left: 0;
     border-radius: 12px; background: white; border: 2.5px solid var(--text-dark);
@@ -241,21 +286,6 @@
     user-select: none; box-sizing: border-box;
     transition: left 0.08s linear;
   }
-  .track-bar-thumb {
-    transform: translate3d(0px, 0, 0);
-    will-change: transform;
-    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.15s ease;
-  }
-  .track-bar.is-dragging .track-bar-fill,
-  .track-bar.is-dragging .track-bar-thumb,
-  .track-bar.no-transition .track-bar-fill,
-  .track-bar.no-transition .track-bar-thumb {
-    transition: none;
-  }
-  .track-bar.is-dragging .track-bar-thumb {
-    box-shadow: 0 6px 16px rgba(0,0,0,0.24);
-  }
-  .track-bar-thumb::before,
   .thumb::before {
     content: "";
     position: absolute;
@@ -459,12 +489,14 @@
     .hint { margin-top: 10px; }
     footer { margin: 16px 0 16px; }
 
-    /* Track to Read: the chips use the whole card width and the check button sits beside the bar instead of
-       beside the chips, so a long sentence takes fewer lines and the bar stays near the top of the screen. */
-    .track-interactive-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 10px; }
-    .track-content-col { display: contents; }
-    .track-chips { grid-column: 1 / -1; gap: 0 8px; margin-bottom: 2px; }
-    .track-bar { margin-bottom: 0; justify-self: center; }
+    /* Track to Read: full-width inline tracking stage so words wrap cleanly with room for the under-word thumb,
+       and the check button sits neatly underneath. */
+    .track-interactive-row { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .track-content-col { width: 100%; }
+    .track-stage { padding: 2px 2px 48px; }
+    .track-chips { row-gap: 48px; column-gap: 8px; }
+    .track-finger-thumb { width: 46px; height: 36px; border-radius: 10px; }
+    .track-finger-thumb .finger-grip span { height: 13px; }
     .track-chip { padding: 2px 4px; gap: 3px; }
     .track-chip-text { line-height: 1.15; }
   }
@@ -487,6 +519,9 @@
     .track-chip-text { font-size: 1.75rem; border-bottom-width: 3px; }
     .track-chip .pic { font-size: 1.2rem; }
     .word-pill { height: 12px; min-width: 36px; }
+    .track-stage { padding-bottom: 44px; }
+    .track-chips { row-gap: 44px; }
+    .track-finger-thumb { width: 44px; height: 34px; }
     .track-chip { gap: 2px; padding: 1px 3px; }
     .track-audio-btn { padding: 2px 10px; font-size: 0.8rem; }
     .track-header-controls .read-sentence-btn { min-height: 44px; }
@@ -611,16 +646,14 @@
         </div>
         <button type="button" class="read-sentence-btn" id="track-read-sentence-btn" style="margin-top:0" title="Hear full sentence read aloud">🔊 Read full sentence</button>
       </div>
-      <p class="track-prompt" id="track-prompt">Slide the pointer across the sentence:</p>
+      <p class="track-prompt" id="track-prompt">Slide your finger under each word:</p>
       <div class="track-interactive-row">
         <div class="track-content-col">
-          <div class="track-chips" id="track-chips"></div>
-          <div class="track-bar" id="track-bar" role="slider" tabindex="0"
-               aria-label="Scroll across the sentence to track each word"
+          <div class="track-stage" id="track-stage" role="slider" tabindex="0"
+               aria-label="Slide your finger under each word to track the sentence"
                aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-            <div class="track-bar-fill" id="track-bar-fill"></div>
-            <div class="track-bar-ticks" id="track-bar-ticks"></div>
-            <div class="track-bar-thumb" id="track-bar-thumb" aria-hidden="true">
+            <div class="track-chips" id="track-chips"></div>
+            <div class="track-finger-thumb" id="track-finger-thumb" aria-hidden="true">
               <div class="finger-grip"><span></span><span></span><span></span></div>
             </div>
           </div>
@@ -634,7 +667,7 @@
     </div>
   </div>
 
-  <p class="hint" id="hint">Slide the tracker bar smoothly across the sentence.</p>
+  <p class="hint" id="hint">Slide your finger under each word (arrow keys work too).</p>
 </main>
 
 <footer>
@@ -2136,15 +2169,20 @@
     return mayAdvance === false ? Math.min(limited, reached) : limited;
   }
   const TRACK_HYSTERESIS = 0.07; // 7% of a word segment dead-zone around word boundaries during continuous drag
+  const TRACK_THUMB_GAP_PX = 8;  // places the pointed peak tip right underneath the active word's pill
   let trackLastAdvance = -1e9;
   let trackDownX = 0;
+  let trackDownY = 0;
   let trackDragged = false;
-  let trackVisualProgress = 0;
-  let trackBarRect = null;
-  let trackBarWidth = 0;
-  let trackBarThumbWidth = 56;
+  let trackIntraProgress = 0.5;
+  let trackStageRect = null;
+  let trackStageWidth = 0;
+  let trackStageHeight = 0;
+  let trackThumbWidth = 52;
+  let trackWordBoxes = [];
   let trackRafId = 0;
-  let pendingTrackClientX = null;
+  let pendingTrackPoint = null;
+  let lastTrackPointerUpAt = -1e9;
 
   const btnModeScrub = document.getElementById("btn-mode-scrub");
   const btnModeTrack = document.getElementById("btn-mode-track");
@@ -2152,11 +2190,9 @@
   const btnTrackSpeak = document.getElementById("btn-track-speak");
   const trackReadSentenceBtn = document.getElementById("track-read-sentence-btn");
   const trackArea = document.getElementById("track-area");
+  const trackStage = document.getElementById("track-stage");
   const trackChips = document.getElementById("track-chips");
-  const trackBar = document.getElementById("track-bar");
-  const trackBarFill = document.getElementById("track-bar-fill");
-  const trackBarTicks = document.getElementById("track-bar-ticks");
-  const trackBarThumb = document.getElementById("track-bar-thumb");
+  const trackFingerThumb = document.getElementById("track-finger-thumb");
   const trackNextBtn = document.getElementById("track-next-btn");
   const trackAgainBtn = document.getElementById("track-again-btn");
   const activeArea = document.getElementById("active-area");
@@ -2178,10 +2214,10 @@
     stopSpeech();
     stopCatchUp();
     if (trackRafId) { cancelAnimationFrame(trackRafId); trackRafId = 0; }
-    pendingTrackClientX = null;
+    pendingTrackPoint = null;
     trackPointerId = null;
-    trackBarRect = null;
-    trackBar.classList.remove("is-dragging");
+    trackStageRect = null;
+    trackStage.classList.remove("is-dragging");
     btnModeScrub.classList.toggle("active", mode === "scrub");
     btnModeTrack.classList.toggle("active", mode === "track");
     btnModeScrub.setAttribute("aria-pressed", mode === "scrub" ? "true" : "false");
@@ -2189,7 +2225,7 @@
     demoCard.classList.toggle("mode-track", mode === "track");
     if (demoCard.classList.contains("finished")) return;   // end screen: nothing to redraw
     hintEl.textContent = mode === "scrub" ? "Drag your finger along the bar (arrow keys work too)."
-                                         : "Slide the tracker bar smoothly across the sentence.";
+                                         : "Slide your finger under each word (arrow keys work too).";
     if (mode === "scrub") {
       phase = "active";
       renderSentence();
@@ -2199,74 +2235,238 @@
     }
   }
 
-  function calculateTrackedIndex(progress, wordCount) {
-    if (wordCount <= 0) return 0;
-    const clamped = Math.max(0, Math.min(1, progress));
-    return Math.min(wordCount - 1, Math.floor(clamped * wordCount));
-  }
-
-  function calculateTrackedIndexWithHysteresis(progress, wordCount, currentIndex, hysteresis = TRACK_HYSTERESIS) {
-    if (wordCount <= 1) return 0;
-    const clamped = Math.max(0, Math.min(1, progress));
-    const cur = Math.max(0, Math.min(wordCount - 1, currentIndex));
-    const raw = calculateTrackedIndex(clamped, wordCount);
-    if (raw === cur) return cur;
-    const band = hysteresis / wordCount;
-    if (raw > cur) {
-      if (clamped >= 1) return wordCount - 1;
-      const rightEdge = (cur + 1) / wordCount;
-      if (clamped < rightEdge + band) return cur;
-      return Math.max(cur + 1, Math.min(wordCount - 1, Math.floor((clamped - band) * wordCount)));
-    } else {
-      if (clamped <= 0) return 0;
-      const leftEdge = cur / wordCount;
-      if (clamped > leftEdge - band) return cur;
-      return Math.min(cur - 1, Math.max(0, Math.floor((clamped + band) * wordCount)));
-    }
-  }
-
   function calculateSnappedTrackProgress(wordIndex, wordCount) {
     if (wordCount <= 1) return 1;
     const clampedIdx = Math.max(0, Math.min(wordCount - 1, wordIndex));
     return clampedIdx / (wordCount - 1);
   }
 
-  function measureTrackBar() {
-    const w = trackBar.clientWidth;
-    if (w > 0) trackBarWidth = w;
-    const tw = trackBarThumb.offsetWidth;
-    if (tw > 0) trackBarThumbWidth = tw;
+  // Pure geometry helper: maps pointer (x, y) relative to .track-stage onto a measured word box,
+  // supporting multi-line sentences, anti-skip frontier (<= reachedIndex + 1), and boundary hysteresis.
+  function resolveTrackWordAtPoint(x, y, boxes, currentIndex, reachedIndex, mayAdvance, useHysteresis, isFirstTouch, hysteresis = TRACK_HYSTERESIS) {
+    if (!boxes || !boxes.length) {
+      return { index: 0, desiredIndex: 0, intraProgress: 0, thumbCenterX: 0, thumbTopY: 0 };
+    }
+    const n = boxes.length;
+    const cur = Math.max(0, Math.min(n - 1, currentIndex));
+    const currentBox = boxes[cur];
+
+    // Group word boxes into visual rows (each row includes the ~46px finger-thumb zone under its pills)
+    const rows = [];
+    for (let i = 0; i < n; i++) {
+      const b = boxes[i];
+      const rIdx = b.row || 0;
+      let r = rows[rIdx];
+      if (!r) {
+        r = { row: rIdx, boxes: [], top: b.chipTop, bottom: b.pillBottom + 46 };
+        rows[rIdx] = r;
+      }
+      r.boxes.push(b);
+      if (b.chipTop < r.top) r.top = b.chipTop;
+      if (b.pillBottom + 46 > r.bottom) r.bottom = b.pillBottom + 46;
+    }
+    const rowList = rows.filter(Boolean);
+    let chosenRow = rowList[0];
+    let bestDist = Infinity;
+    let bestCenterDist = Infinity;
+    for (let i = 0; i < rowList.length; i++) {
+      const r = rowList[i];
+      const dist = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      const centerDist = Math.abs(y - (r.top + r.bottom) / 2);
+      if (dist < bestDist || (dist === bestDist && centerDist < bestCenterDist)) {
+        bestDist = dist;
+        bestCenterDist = centerDist;
+        chosenRow = r;
+      }
+    }
+    // Slight vertical hysteresis so small finger wobbles near the row gap do not flicker rows
+    if (useHysteresis && currentBox && chosenRow.row !== (currentBox.row || 0)) {
+      const curRow = rows[currentBox.row || 0];
+      if (curRow) {
+        const curDist = y < curRow.top ? curRow.top - y : y > curRow.bottom ? y - curRow.bottom : 0;
+        if (curDist <= 6) chosenRow = curRow;
+      }
+    }
+
+    const rBoxes = chosenRow.boxes;
+    let rawIdx = rBoxes[rBoxes.length - 1].index;
+    if (x <= rBoxes[0].pillLeft) {
+      rawIdx = rBoxes[0].index;
+    } else if (x >= rBoxes[rBoxes.length - 1].pillRight) {
+      rawIdx = rBoxes[rBoxes.length - 1].index;
+    } else {
+      for (let k = 0; k < rBoxes.length - 1; k++) {
+        const mid = (rBoxes[k].pillRight + rBoxes[k + 1].pillLeft) / 2;
+        if (x < mid) {
+          rawIdx = rBoxes[k].index;
+          break;
+        }
+      }
+    }
+
+    let desiredIdx = rawIdx;
+    if (useHysteresis && currentBox && chosenRow.row === (currentBox.row || 0) && rawIdx !== cur) {
+      const pos = rBoxes.findIndex(b => b.index === cur);
+      if (pos !== -1) {
+        const band = hysteresis * Math.max(24, currentBox.pillWidth);
+        if (rawIdx > cur) {
+          const nextBox = rBoxes[pos + 1];
+          const rightEdge = nextBox ? (currentBox.pillRight + nextBox.pillLeft) / 2 : currentBox.pillRight;
+          if (x < rightEdge + band) desiredIdx = cur;
+        } else {
+          const prevBox = rBoxes[pos - 1];
+          const leftEdge = prevBox ? (prevBox.pillRight + currentBox.pillLeft) / 2 : currentBox.pillLeft;
+          if (x > leftEdge - band) desiredIdx = cur;
+        }
+      }
+    }
+
+    const idx = trackNextIndex(desiredIdx, reachedIndex, mayAdvance);
+    const targetBox = boxes[idx];
+    let intraProgress;
+    let thumbCenterX;
+    if (idx === desiredIdx) {
+      const rawIntra = targetBox.pillWidth > 0 ? (x - targetBox.pillLeft) / targetBox.pillWidth : 0.5;
+      intraProgress = Math.max(0, Math.min(1, rawIntra));
+      thumbCenterX = Math.max(targetBox.pillLeft, Math.min(targetBox.pillRight, x));
+    } else if (isFirstTouch) {
+      intraProgress = 0.5;
+      thumbCenterX = (targetBox.pillLeft + targetBox.pillRight) / 2;
+    } else {
+      intraProgress = 1;
+      thumbCenterX = targetBox.pillRight;
+    }
+    return {
+      index: idx,
+      desiredIndex: desiredIdx,
+      intraProgress,
+      thumbCenterX,
+      thumbTopY: targetBox.pillBottom + TRACK_THUMB_GAP_PX
+    };
   }
 
-  function updateTrackBarTransform(progress, instant) {
-    const p = Math.max(0, Math.min(1, progress));
-    if (instant) trackBar.classList.add("no-transition");
-    trackBarFill.style.transform = "translate3d(" + ((p - 1) * 100).toFixed(3) + "%, 0, 0)";
-    const barW = trackBarWidth || trackBar.clientWidth;
-    const thumbW = trackBarThumbWidth || trackBarThumb.offsetWidth || 56;
-    if (barW > 0) {
-      trackBarWidth = barW;
-      const maxX = Math.max(0, barW - thumbW);
-      const x = Math.max(0, Math.min(maxX, p * barW - thumbW / 2));
-      trackBarThumb.style.transform = "translate3d(" + x.toFixed(2) + "px, 0, 0)";
-    } else {
-      trackBarThumb.style.transform = "translate3d(0px, 0, 0)";
+  function measureTrackWordBoxes() {
+    const stageRect = trackStage.getBoundingClientRect();
+    if (!stageRect || stageRect.width <= 0) {
+      trackWordBoxes = [];
+      return trackWordBoxes;
     }
+    const chips = [...trackChips.children];
+    const boxes = chips.map((chip, index) => {
+      const chipRect = chip.getBoundingClientRect();
+      const pill = chip._pillEl || chip.querySelector(".word-pill");
+      const pillRect = pill ? pill.getBoundingClientRect() : chipRect;
+      return {
+        index,
+        chipLeft: chipRect.left - stageRect.left,
+        chipRight: chipRect.right - stageRect.left,
+        chipTop: chipRect.top - stageRect.top,
+        chipBottom: chipRect.bottom - stageRect.top,
+        pillLeft: pillRect.left - stageRect.left,
+        pillRight: pillRect.right - stageRect.left,
+        pillWidth: pillRect.width,
+        pillTop: pillRect.top - stageRect.top,
+        pillBottom: pillRect.bottom - stageRect.top,
+        row: 0
+      };
+    });
+    let rowIdx = 0;
+    let rowRefY = null;
+    for (let i = 0; i < boxes.length; i++) {
+      if (rowRefY === null || Math.abs(boxes[i].pillBottom - rowRefY) > 16) {
+        if (rowRefY !== null) rowIdx++;
+        rowRefY = boxes[i].pillBottom;
+      }
+      boxes[i].row = rowIdx;
+    }
+    trackWordBoxes = boxes;
+    trackStageWidth = stageRect.width;
+    trackStageHeight = stageRect.height;
+    const tw = trackFingerThumb.offsetWidth;
+    if (tw > 0) trackThumbWidth = tw;
+    return boxes;
+  }
+
+  function updateTrackPillFills() {
+    const chipEls = [...trackChips.children];
+    for (let i = 0; i < chipEls.length; i++) {
+      const fillEl = chipEls[i]._pillFill;
+      if (!fillEl) continue;
+      let scale = 0;
+      if (trackPageCompleted || i < trackedIndex) scale = 1;
+      else if (i === trackedIndex) scale = Math.max(0, Math.min(1, trackIntraProgress));
+      fillEl.style.transform = "scaleX(" + scale.toFixed(4) + ")";
+    }
+  }
+
+  function updateTrackThumbTransform(centerX, topY, instant) {
+    if (!trackWordBoxes.length) {
+      trackFingerThumb.style.opacity = "0";
+      return;
+    }
+    trackFingerThumb.style.opacity = "1";
+    if (instant) trackStage.classList.add("no-transition");
+    const stageW = trackStageWidth || trackStage.clientWidth;
+    const thumbW = trackThumbWidth || trackFingerThumb.offsetWidth || 52;
+    const maxX = Math.max(0, stageW - thumbW);
+    const leftX = Math.max(0, Math.min(maxX, centerX - thumbW / 2));
+    trackFingerThumb.style.transform = "translate3d(" + leftX.toFixed(2) + "px, " + topY.toFixed(2) + "px, 0)";
+    updateTrackPillFills();
     if (instant) {
-      void trackBar.offsetWidth;
-      trackBar.classList.remove("no-transition");
+      void trackStage.offsetWidth;
+      trackStage.classList.remove("no-transition");
     }
+  }
+
+  function settleTrackThumb(instant) {
+    if (!trackWordBoxes.length) measureTrackWordBoxes();
+    const box = trackWordBoxes[trackedIndex];
+    if (!box) {
+      trackFingerThumb.style.opacity = "0";
+      return;
+    }
+    trackIntraProgress = trackPageCompleted ? 1 : 0.5;
+    const centerX = (box.pillLeft + box.pillRight) / 2;
+    const topY = box.pillBottom + TRACK_THUMB_GAP_PX;
+    updateTrackThumbTransform(centerX, topY, instant);
+  }
+
+  function completeTrackPage(pageWords) {
+    if (trackPageCompleted) return;
+    trackPageCompleted = true;
+    trackProgress = 1;
+    trackIntraProgress = 1;
+    rewardEl.classList.add("show");
+    liveEl.textContent = "Great job tracking the sentence!";
+    setTimeout(() => {
+      rewardEl.classList.remove("show");
+      liveEl.textContent = "";
+    }, 1400);
+
+    if (trackSpeakWords) {
+      const text = pageWords.map(w => w.t).join(" ");
+      const fullSentence = /[.!?]$/.test(text) ? text : text + ".";
+      clearTimeout(trackSentenceTimer);
+      trackSentenceTimer = setTimeout(() => {
+        speakCore(fullSentence, sentenceRate(), null, true);
+      }, 400);
+    }
+
+    trackNextBtn.textContent = (pageIndex === currentStory().pages.length - 1) ? "Finish story ▸" : "Next page ▸";
+    trackNextBtn.style.display = "inline-flex";
+    trackAgainBtn.style.display = "inline-flex";
   }
 
   function renderTrackPage(resume) {
     if (trackRafId) { cancelAnimationFrame(trackRafId); trackRafId = 0; }
-    pendingTrackClientX = null;
+    pendingTrackPoint = null;
     trackPointerId = null;
-    trackBarRect = null;
-    trackBar.classList.remove("is-dragging");
+    trackStageRect = null;
+    trackStage.classList.remove("is-dragging");
     trackProgress = 0;
     trackedIndex = 0;
     trackReached = 0;
+    trackIntraProgress = 0.5;
     trackPageCompleted = false;
     if (resume) {
       const last = Math.max(0, currentPage().length - 1);
@@ -2274,7 +2474,6 @@
       trackedIndex = Math.max(0, Math.min(resume.tracked, trackReached));
       trackProgress = calculateSnappedTrackProgress(trackedIndex, currentPage().length);
     }
-    trackVisualProgress = trackProgress;
     trackNextBtn.style.display = "none";
     trackAgainBtn.style.display = "none";
     pageIndicatorEl.textContent = "Page " + (pageIndex + 1) + " of " + currentStory().pages.length;
@@ -2282,7 +2481,6 @@
 
     const pageWords = currentPage();
     trackChips.innerHTML = "";
-    trackBarTicks.innerHTML = "";
 
     pageWords.forEach((w, i) => {
       const chip = document.createElement("button");
@@ -2303,22 +2501,32 @@
 
       const pill = document.createElement("div");
       pill.className = "word-pill";
+      const pillFill = document.createElement("div");
+      pillFill.className = "word-pill-fill";
+      pill.appendChild(pillFill);
       chip.appendChild(pill);
+      chip._pillEl = pill;
+      chip._pillFill = pillFill;
 
-      // A chip tap only highlights (and speaks, in Speak Words mode); it can never finish the sentence.
-      chip.addEventListener("click", () => setTrackProgress((i + 0.5) / pageWords.length, "chip"));
+      // Keyboard / direct click on a word chip: highlights (and speaks in Speak Words mode), never finishes the page.
+      chip.addEventListener("click", (e) => {
+        if (e.detail !== 0 && performance.now() - lastTrackPointerUpAt < 350) return;
+        setTrackWord(i, "chip");
+      });
       trackChips.appendChild(chip);
     });
 
-    const tickIntervals = Math.max(1, pageWords.length - 1);
-    for (let t = 0; t < tickIntervals; t++) {
-      const tick = document.createElement("div");
-      tick.className = "tick";
-      trackBarTicks.appendChild(tick);
+    updateTrackChipStates();
+    measureTrackWordBoxes();
+    settleTrackThumb(true);
+    if (!trackWordBoxes.length) {
+      requestAnimationFrame(() => {
+        if (!trackStage.classList.contains("is-dragging")) {
+          measureTrackWordBoxes();
+          settleTrackThumb(true);
+        }
+      });
     }
-
-    measureTrackBar();
-    updateTrackVisuals(true);
   }
 
   function updateTrackChipStates() {
@@ -2339,35 +2547,23 @@
     });
 
     const pct = Math.round(trackProgress * 100);
-    trackBar.setAttribute("aria-valuenow", String(pct));
+    trackStage.setAttribute("aria-valuenow", String(pct));
     if (pageWords[trackedIndex]) {
-      trackBar.setAttribute("aria-valuetext", "Word " + (trackedIndex + 1) + " of " + pageWords.length + ": " + pageWords[trackedIndex].t);
+      trackStage.setAttribute("aria-valuetext", "Word " + (trackedIndex + 1) + " of " + pageWords.length + ": " + pageWords[trackedIndex].t);
     }
   }
 
-  function updateTrackVisuals(instant) {
-    updateTrackChipStates();
-    updateTrackBarTransform(trackVisualProgress, instant);
-  }
-
-  // `source` is "bar" (a finger on the tracker bar), "key" (arrow keys) or "chip" (a tap on a word). The
-  // tracked word never moves more than one word past the furthest one reached; only the bar (at its far end)
-  // or the keyboard can finish the page, never a chip.
-  function setTrackProgress(nextProgress, source, mayAdvance, isFirstTouch) {
+  // Discrete word selection from keyboard ("key") or chip tap ("chip").
+  function setTrackWord(desiredIdx, source) {
     const pageWords = currentPage();
     if (!pageWords.length) return;
     const n = pageWords.length;
-    const clamped = Math.max(0, Math.min(1, nextProgress));
     const prevIndex = trackedIndex;
     const prevReached = trackReached;
     const prevCompleted = trackPageCompleted;
-    const useHysteresis = source === "bar" && !isFirstTouch;
-    const desired = useHysteresis
-      ? calculateTrackedIndexWithHysteresis(clamped, n, trackedIndex)
-      : calculateTrackedIndex(clamped, n);
-    const idx = trackNextIndex(desired, trackReached, mayAdvance);
+    const idx = trackNextIndex(Math.max(0, Math.min(n - 1, desiredIdx)), trackReached, true);
     trackedIndex = idx;
-    trackProgress = calculateSnappedTrackProgress(idx, n);   // snapped stop for release / chip / key
+    trackProgress = calculateSnappedTrackProgress(idx, n);
     if (idx > trackReached) { trackReached = idx; trackLastAdvance = performance.now(); }
 
     const wordChanged = trackedIndex !== prevIndex || source === "key" || source === "chip";
@@ -2375,135 +2571,144 @@
       speak(spoken(pageWords[trackedIndex]), 0.9);
     }
 
-    const atEnd = trackedIndex === n - 1 && source !== "chip";
-    if (!trackPageCompleted && atEnd) {
-      trackPageCompleted = true;
-      trackProgress = 1;
-      rewardEl.classList.add("show");
-      liveEl.textContent = "Great job tracking the sentence!";
-      setTimeout(() => {
-        rewardEl.classList.remove("show");
-        liveEl.textContent = "";
-      }, 1400);
-
-      if (trackSpeakWords) {
-        const text = pageWords.map(w => w.t).join(" ");
-        const fullSentence = /[.!?]$/.test(text) ? text : text + ".";
-        clearTimeout(trackSentenceTimer);
-        trackSentenceTimer = setTimeout(() => {
-          speakCore(fullSentence, sentenceRate(), null, true);
-        }, 400);
-      }
-
-      trackNextBtn.textContent = (pageIndex === currentStory().pages.length - 1) ? "Finish story ▸" : "Next page ▸";
-      trackNextBtn.style.display = "inline-flex";
-      trackAgainBtn.style.display = "inline-flex";
-    } else if (trackPageCompleted && source !== "bar") {
-      trackProgress = calculateSnappedTrackProgress(idx, n);
+    if (!trackPageCompleted && trackedIndex === n - 1 && source === "key") {
+      completeTrackPage(pageWords);
     }
 
-    if (source === "bar" && trackBar.classList.contains("is-dragging")) {
-      if (idx < desired) {
-        trackVisualProgress = isFirstTouch
-          ? trackProgress
-          : Math.min(clamped, Math.max(trackProgress, (idx + 1) / n));
-      } else {
-        trackVisualProgress = clamped;
-      }
-    } else {
-      trackVisualProgress = trackProgress;
+    if (trackedIndex !== prevIndex || trackReached !== prevReached || trackPageCompleted !== prevCompleted || source !== "stage") {
+      updateTrackChipStates();
+    }
+    settleTrackThumb(false);
+  }
+
+  function applyTrackPointer(clientX, clientY, isFirstTouch) {
+    const pageWords = currentPage();
+    if (!pageWords.length) return;
+    const rect = trackStageRect || trackStage.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    if (trackWordBoxes.length !== pageWords.length) measureTrackWordBoxes();
+    if (!trackWordBoxes.length) return;
+
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    const prevIndex = trackedIndex;
+    const prevReached = trackReached;
+    const prevCompleted = trackPageCompleted;
+    const mayAdvance = trackMayAdvance(isFirstTouch, trackDragged, performance.now(), trackLastAdvance);
+    const resolved = resolveTrackWordAtPoint(
+      x, y, trackWordBoxes, trackedIndex, trackReached, mayAdvance, !isFirstTouch, isFirstTouch
+    );
+
+    trackedIndex = resolved.index;
+    trackIntraProgress = trackPageCompleted ? 1 : resolved.intraProgress;
+    trackProgress = calculateSnappedTrackProgress(trackedIndex, pageWords.length);
+    if (trackedIndex > trackReached) {
+      trackReached = trackedIndex;
+      trackLastAdvance = performance.now();
     }
 
-    updateTrackBarTransform(trackVisualProgress, false);
-    if (trackedIndex !== prevIndex || trackReached !== prevReached || trackPageCompleted !== prevCompleted || source !== "bar") {
+    if (trackedIndex !== prevIndex && trackSpeakWords) {
+      speak(spoken(pageWords[trackedIndex]), 0.9);
+    }
+
+    // Complete once the child slides through the last word (never on a single un-dragged tap).
+    if (!trackPageCompleted && trackedIndex === pageWords.length - 1 && !isFirstTouch && resolved.intraProgress >= 0.75) {
+      completeTrackPage(pageWords);
+    }
+
+    updateTrackThumbTransform(resolved.thumbCenterX, resolved.thumbTopY, false);
+    if (trackedIndex !== prevIndex || trackReached !== prevReached || trackPageCompleted !== prevCompleted) {
       updateTrackChipStates();
     }
   }
 
-  function applyTrackPointerX(clientX, isFirstTouch) {
-    const rect = trackBarRect || trackBar.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return;
-    trackBarWidth = rect.width;
-    const ratio = (clientX - rect.left) / rect.width;
-    const mayAdvance = trackMayAdvance(isFirstTouch, trackDragged, performance.now(), trackLastAdvance);
-    setTrackProgress(ratio, "bar", mayAdvance, isFirstTouch);
-  }
-
-  trackBar.addEventListener("pointerdown", (e) => {
+  trackStage.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     trackPointerId = e.pointerId;
     trackDownX = e.clientX;
+    trackDownY = e.clientY;
     trackDragged = false;
-    trackBarRect = trackBar.getBoundingClientRect();
-    trackBarWidth = trackBarRect.width;
-    const tw = trackBarThumb.offsetWidth;
-    if (tw > 0) trackBarThumbWidth = tw;
-    trackBar.classList.add("is-dragging");
-    try { trackBar.setPointerCapture(e.pointerId); } catch (_) {}
-    applyTrackPointerX(e.clientX, true);
+    measureTrackWordBoxes();
+    trackStageRect = trackStage.getBoundingClientRect();
+    trackStage.classList.add("is-dragging");
+    try { trackStage.setPointerCapture(e.pointerId); } catch (_) {}
+    applyTrackPointer(e.clientX, e.clientY, true);
   });
-  trackBar.addEventListener("pointermove", (e) => {
+
+  trackStage.addEventListener("pointermove", (e) => {
     if (trackPointerId === e.pointerId || (trackPointerId === null && e.buttons > 0)) {
       if (trackPointerId === null) {
-        trackBarRect = trackBar.getBoundingClientRect();
-        trackBarWidth = trackBarRect.width;
-        trackBar.classList.add("is-dragging");
+        measureTrackWordBoxes();
+        trackStageRect = trackStage.getBoundingClientRect();
+        trackStage.classList.add("is-dragging");
       }
-      if (Math.abs(e.clientX - trackDownX) > TRACK_DRAG_SLOP) trackDragged = true;
-      pendingTrackClientX = e.clientX;
+      if (Math.hypot(e.clientX - trackDownX, e.clientY - trackDownY) > TRACK_DRAG_SLOP) {
+        trackDragged = true;
+      }
+      pendingTrackPoint = { x: e.clientX, y: e.clientY };
       if (!trackRafId) {
         trackRafId = requestAnimationFrame(() => {
           trackRafId = 0;
-          if (pendingTrackClientX !== null) {
-            const x = pendingTrackClientX;
-            pendingTrackClientX = null;
-            applyTrackPointerX(x, false);
+          if (pendingTrackPoint !== null) {
+            const pt = pendingTrackPoint;
+            pendingTrackPoint = null;
+            applyTrackPointer(pt.x, pt.y, false);
           }
         });
       }
     }
   });
+
   function releaseTrackPointer() {
     if (trackRafId) {
       cancelAnimationFrame(trackRafId);
       trackRafId = 0;
     }
-    if (pendingTrackClientX !== null && trackBarRect) {
-      const x = pendingTrackClientX;
-      pendingTrackClientX = null;
-      applyTrackPointerX(x, false);
+    if (pendingTrackPoint !== null && trackStageRect) {
+      const pt = pendingTrackPoint;
+      pendingTrackPoint = null;
+      applyTrackPointer(pt.x, pt.y, false);
     }
     if (trackPointerId !== null) {
-      try { trackBar.releasePointerCapture(trackPointerId); } catch (_) {}
+      try { trackStage.releasePointerCapture(trackPointerId); } catch (_) {}
       trackPointerId = null;
     }
-    trackBarRect = null;
-    if (trackBar.classList.contains("is-dragging")) {
-      trackBar.classList.remove("is-dragging");
-      trackVisualProgress = trackPageCompleted ? 1 : trackProgress;
-      updateTrackBarTransform(trackVisualProgress, false);
+    trackStageRect = null;
+    lastTrackPointerUpAt = performance.now();
+    if (trackStage.classList.contains("is-dragging")) {
+      const pageWords = currentPage();
+      if (trackDragged && !trackPageCompleted && pageWords.length > 0 && trackedIndex === pageWords.length - 1) {
+        completeTrackPage(pageWords);
+        updateTrackChipStates();
+      }
+      trackStage.classList.remove("is-dragging");
+      settleTrackThumb(false);
     }
   }
-  trackBar.addEventListener("pointerup", releaseTrackPointer);
-  trackBar.addEventListener("pointercancel", releaseTrackPointer);
-  trackBar.addEventListener("lostpointercapture", releaseTrackPointer);
+  trackStage.addEventListener("pointerup", releaseTrackPointer);
+  trackStage.addEventListener("pointercancel", releaseTrackPointer);
+  trackStage.addEventListener("lostpointercapture", releaseTrackPointer);
 
   if (typeof ResizeObserver === "function") {
     new ResizeObserver(() => {
-      const w = trackBar.clientWidth;
-      if (w > 0 && w !== trackBarWidth) {
-        measureTrackBar();
-        updateTrackBarTransform(trackVisualProgress, !trackBar.classList.contains("is-dragging"));
+      const w = trackStage.clientWidth;
+      const h = trackStage.clientHeight;
+      if (w > 0 && (w !== trackStageWidth || h !== trackStageHeight || !trackWordBoxes.length)) {
+        measureTrackWordBoxes();
+        if (!trackStage.classList.contains("is-dragging")) {
+          settleTrackThumb(true);
+        }
       }
-    }).observe(trackBar);
+    }).observe(trackStage);
   }
   window.addEventListener("resize", () => {
-    if (!trackBar.classList.contains("is-dragging")) {
-      measureTrackBar();
-      updateTrackBarTransform(trackVisualProgress, true);
+    if (!trackStage.classList.contains("is-dragging")) {
+      measureTrackWordBoxes();
+      settleTrackThumb(true);
     }
   });
 
-  trackBar.addEventListener("keydown", (e) => {
+  trackStage.addEventListener("keydown", (e) => {
     const pageWords = currentPage();
     if (!pageWords.length) return;
     let nextIdx = null;
@@ -2513,22 +2718,7 @@
     else if (e.key === "End") nextIdx = pageWords.length - 1;
     if (nextIdx === null) return;
     e.preventDefault();
-    setTrackProgress((nextIdx + 0.5) / pageWords.length, "key");
-  });
-
-  function handleTrackPointer(e) {
-    const el = document.elementFromPoint(e.clientX, e.clientY);
-    const chip = el ? el.closest(".track-chip") : null;
-    if (chip) {
-      const idx = [...trackChips.querySelectorAll(".track-chip")].indexOf(chip);
-      if (idx !== -1 && idx !== trackedIndex) {
-        setTrackProgress((idx + 0.5) / currentPage().length, "chip");
-      }
-    }
-  }
-
-  trackChips.addEventListener("pointermove", (e) => {
-    if (e.buttons > 0) handleTrackPointer(e);
+    setTrackWord(nextIdx, "key");
   });
 
   if (btnTrackSilent) {
@@ -2775,7 +2965,7 @@
   function focusReaderStart() {
     let el = null;
     if (demoCard.classList.contains("finished")) el = document.getElementById("restart-btn");
-    else if (readingMode === "track") el = trackBar;
+    else if (readingMode === "track") el = trackStage;
     if (el) { try { el.focus({ preventScroll: true }); } catch (e) {} }
   }
 

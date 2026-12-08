@@ -79,6 +79,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -87,6 +89,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -1435,6 +1438,125 @@ fun accessibilityStepIndex(trackedIndex: Int, wordCount: Int, target: Float): In
 fun trackThumbOffsetPx(barWidthPx: Int, thumbWidthPx: Float, progress: Float): Int =
     ((barWidthPx - thumbWidthPx).coerceAtLeast(0f) * progress.coerceIn(0f, 1f)).roundToInt()
 
+/** Bounds of one word's pill capsule relative to the inline tracking stage (in pixels). */
+data class WordTrackRect(
+    val left: Float,
+    val right: Float,
+    val top: Float,
+    val bottom: Float,
+) {
+    val width: Float get() = (right - left).coerceAtLeast(1f)
+    val centerX: Float get() = (left + right) * 0.5f
+    val centerY: Float get() = (top + bottom) * 0.5f
+}
+
+/** Resolved inline word index and left-to-right progress (0..1) inside that word's pill. */
+data class WordTrackHit(
+    val wordIndex: Int,
+    val intraWordProgress: Float,
+)
+
+/**
+ * Resolves a finger point `(x, y)` on the inline word tracking stage to a `(wordIndex, intraWordProgress)`
+ * across single-line or multi-line wrapped sentences.
+ *
+ * - Groups words into visual rows using their vertical pill positions.
+ * - Keeps a small horizontal [hysteresisPx] dead-zone around adjacent word boundaries so a slightly
+ *   wobbly finger near a word edge never flickers between two words or stutters speech.
+ * - Enforces the anti-skip frontier via [trackNextIndex] (`<= reachedIndex + 1` when [mayAdvance] is true).
+ */
+fun resolveWordAtPoint(
+    x: Float,
+    y: Float,
+    wordRects: List<WordTrackRect>,
+    currentIndex: Int,
+    reachedIndex: Int,
+    mayAdvance: Boolean = true,
+    hysteresisPx: Float = 8f,
+): WordTrackHit {
+    if (wordRects.isEmpty()) return WordTrackHit(0, 0f)
+    val clampedCurrent = currentIndex.coerceIn(0, wordRects.lastIndex)
+
+    // 1. Group word indices into visual rows in reading order.
+    val rows = mutableListOf<MutableList<Int>>()
+    for (i in wordRects.indices) {
+        val rect = wordRects[i]
+        val currentRow = rows.lastOrNull()
+        if (currentRow == null) {
+            rows.add(mutableListOf(i))
+        } else {
+            val ref = wordRects[currentRow.first()]
+            val rowTolerance = (ref.bottom - ref.top).coerceAtLeast(16f) * 1.5f
+            if (abs(rect.bottom - ref.bottom) <= rowTolerance) {
+                currentRow.add(i)
+            } else {
+                rows.add(mutableListOf(i))
+            }
+        }
+    }
+
+    // 2. Pick the visual row for `y`. Because the finger thumb glides directly underneath each row's pills,
+    //    the split between row r and row r+1 sits ~55% of the way from row r's pill bottom to row r+1's pill top.
+    var chosenRowIdx = 0
+    for (r in 0 until rows.lastIndex) {
+        val rowBottom = wordRects[rows[r].first()].bottom
+        val nextRowTop = wordRects[rows[r + 1].first()].top
+        val splitY = rowBottom + (nextRowTop - rowBottom) * 0.55f
+        if (y > splitY) {
+            chosenRowIdx = r + 1
+        } else {
+            break
+        }
+    }
+    val rowIndices = rows[chosenRowIdx]
+
+    // 3. Pick the desired word within the chosen row, applying horizontal boundary hysteresis if currentIndex is on it.
+    val hyst = hysteresisPx.coerceAtLeast(0f)
+    val posOfCurrent = rowIndices.indexOf(clampedCurrent)
+    val desiredIndex = if (posOfCurrent >= 0) {
+        val curRect = wordRects[clampedCurrent]
+        val leftBound = if (posOfCurrent > 0) {
+            val prevRect = wordRects[rowIndices[posOfCurrent - 1]]
+            (prevRect.right + curRect.left) * 0.5f - hyst
+        } else {
+            Float.NEGATIVE_INFINITY
+        }
+        val rightBound = if (posOfCurrent < rowIndices.lastIndex) {
+            val nextRect = wordRects[rowIndices[posOfCurrent + 1]]
+            (curRect.right + nextRect.left) * 0.5f + hyst
+        } else {
+            Float.POSITIVE_INFINITY
+        }
+        if (x in leftBound..rightBound) {
+            clampedCurrent
+        } else {
+            pickWordOnRow(x, rowIndices, wordRects)
+        }
+    } else {
+        pickWordOnRow(x, rowIndices, wordRects)
+    }
+
+    // 4. Enforce anti-skip frontier (never more than one word past reachedIndex).
+    val resolvedIndex = trackNextIndex(desiredIndex, reachedIndex, mayAdvance).coerceIn(0, wordRects.lastIndex)
+    val targetRect = wordRects[resolvedIndex]
+    val intraProgress = ((x - targetRect.left) / targetRect.width).coerceIn(0f, 1f)
+    return WordTrackHit(wordIndex = resolvedIndex, intraWordProgress = intraProgress)
+}
+
+private fun pickWordOnRow(
+    x: Float,
+    rowIndices: List<Int>,
+    wordRects: List<WordTrackRect>,
+): Int {
+    for (pos in 0 until rowIndices.lastIndex) {
+        val curRect = wordRects[rowIndices[pos]]
+        val nextRect = wordRects[rowIndices[pos + 1]]
+        val mid = (curRect.right + nextRect.left) * 0.5f
+        if (x < mid) return rowIndices[pos]
+    }
+    return rowIndices.last()
+}
+
 /** Where a tracker move came from: a finger on the bar, or a tap on a word chip (which can never finish the page). */
 enum class TrackSource { BAR, CHIP }
 
@@ -1462,35 +1584,81 @@ fun TrackToReadScreen(
     var isDraggingBar by remember { mutableStateOf(false) }
 
     val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
     val currentPage = story.pages[pageIndex % story.pages.size]
     val wordCount = currentPage.words.size
 
-    // Driven via Animatable so active finger drag snaps 1:1 with zero lag, while release / chip taps
-    // settle smoothly with a spring — and visualProgress.value is ONLY read in draw/offset lambdas
-    // so dragging never recomposes the FlowRow of words.
-    val visualProgress = remember {
-        Animatable(
-            when {
-                pageCompleted -> 1f
-                trackedWordIndex <= 0 -> 0f
-                else -> calculateSnappedTrackProgress(trackedWordIndex, wordCount)
-            },
-        )
-    }
+    val thumbWidth = ThumbWidth
+    val thumbHeight = ThumbHeight
+    val thumbWidthPx = with(density) { thumbWidth.toPx() }
+    val thumbGapPx = with(density) { 2.dp.toPx() }
+    val hysteresisPx = with(density) { 8.dp.toPx() }
+
+    // Inline under-word thumb position & progressive per-word pill fill.
+    // Read ONLY inside Modifier.offset { ... } and Modifier.drawBehind { ... } so active finger drag
+    // never recomposes the FlowRow of words!
+    val thumbX = remember { Animatable(0f) }
+    val thumbY = remember { Animatable(0f) }
+    val activeWordFill = remember { Animatable(if (pageCompleted) 1f else 0.5f) }
+    var hasThumbPosition by remember(pageIndex) { mutableStateOf(false) }
+
+    // Plain arrays (not SnapshotState) so layout measurements never trigger extra recompositions.
+    var stageCoords by remember(pageIndex) { mutableStateOf<LayoutCoordinates?>(null) }
+    val pillCoords = remember(pageIndex, wordCount) { arrayOfNulls<LayoutCoordinates>(wordCount) }
+    val wordRects = remember(pageIndex, wordCount) { arrayOfNulls<WordTrackRect>(wordCount) }
+
     val settleSpring = remember {
         spring<Float>(
             dampingRatio = 0.82f,
             stiffness = Spring.StiffnessMedium,
         )
     }
-    val snapVisualProgress: (Float) -> Unit = { target ->
+    val snapThumbAndFill: (Float, Float, Float) -> Unit = { x, y, fill ->
+        hasThumbPosition = true
         coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            visualProgress.snapTo(target.coerceIn(0f, 1f))
+            thumbX.snapTo(x)
+        }
+        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            thumbY.snapTo(y)
+        }
+        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            activeWordFill.snapTo(fill.coerceIn(0f, 1f))
         }
     }
-    val settleVisualProgress: (Float) -> Unit = { target ->
-        coroutineScope.launch {
-            visualProgress.animateTo(target.coerceIn(0f, 1f), animationSpec = settleSpring)
+    val settleUnderWord: (Int, Float) -> Unit = { idx, fillTarget ->
+        val rect = wordRects.getOrNull(idx)
+        if (rect != null) {
+            val targetX = rect.centerX - thumbWidthPx / 2f
+            val targetY = rect.bottom + thumbGapPx
+            if (!hasThumbPosition) {
+                snapThumbAndFill(targetX, targetY, fillTarget)
+            } else {
+                coroutineScope.launch { thumbX.animateTo(targetX, animationSpec = settleSpring) }
+                coroutineScope.launch { thumbY.animateTo(targetY, animationSpec = settleSpring) }
+                coroutineScope.launch { activeWordFill.animateTo(fillTarget.coerceIn(0f, 1f), animationSpec = settleSpring) }
+            }
+        }
+    }
+    val refreshRectForIndex: (Int) -> Unit = { idx ->
+        val stage = stageCoords
+        val pill = pillCoords.getOrNull(idx)
+        if (stage != null && stage.isAttached && pill != null && pill.isAttached) {
+            val box = stage.localBoundingBoxOf(pill, clipBounds = false)
+            val rect = WordTrackRect(
+                left = box.left,
+                right = box.right,
+                top = box.top,
+                bottom = box.bottom,
+            )
+            val prev = wordRects[idx]
+            wordRects[idx] = rect
+            if (idx == trackedWordIndex && !isDraggingBar && (!hasThumbPosition || prev != rect)) {
+                snapThumbAndFill(
+                    rect.centerX - thumbWidthPx / 2f,
+                    rect.bottom + thumbGapPx,
+                    if (pageCompleted) 1f else 0.5f,
+                )
+            }
         }
     }
 
@@ -1510,36 +1678,31 @@ fun TrackToReadScreen(
     // When the tracker last moved on to a new word (SystemClock.uptimeMillis, the clock touch events use).
     var lastAdvanceMs by remember { mutableLongStateOf(0L) }
 
-    // mayAdvance is false for a quick repeat tap (see trackMayAdvance): the tracker then stays within the words
-    // already reached instead of stepping on to a new one.
-    val updateTrackProgress: (Float, TrackSource, Boolean, Boolean, Boolean) -> Unit =
-        { rawProgress, source, mayAdvance, liveDrag, useHysteresis ->
+    val applyTrackedWord: (Int, Float, TrackSource, Boolean, Float?) -> Unit =
+        { nextIdx, intraProgress, source, liveDrag, liveFingerX ->
             if (wordCount > 0) {
-                val clamped = rawProgress.coerceIn(0f, 1f)
+                val safeIdx = nextIdx.coerceIn(0, wordCount - 1)
                 val prevIdx = trackedWordIndex
-                val desiredIdx = if (useHysteresis) {
-                    calculateTrackedIndexWithHysteresis(clamped, wordCount, prevIdx)
-                } else {
-                    calculateTrackedWordIndex(clamped, wordCount)
+                if (safeIdx != prevIdx) {
+                    trackedWordIndex = safeIdx
                 }
-                val nextIdx = trackNextIndex(desiredIdx, reachedWordIndex, mayAdvance)
-                if (nextIdx != prevIdx) {
-                    trackedWordIndex = nextIdx
-                }
-                if (nextIdx > reachedWordIndex) {
-                    reachedWordIndex = nextIdx
+                if (safeIdx > reachedWordIndex) {
+                    reachedWordIndex = safeIdx
                     lastAdvanceMs = SystemClock.uptimeMillis()
                 }
 
-                val wordChanged = nextIdx != prevIdx || source == TrackSource.CHIP
+                val wordChanged = safeIdx != prevIdx || source == TrackSource.CHIP
                 if (wordChanged && speakWhenTracked) {
-                    val word = currentPage.words[nextIdx]
+                    val word = currentPage.words[safeIdx]
                     val cleanSpoken = word.text.trimEnd('.', '!', '?', ',')
                     onSpeakWord(cleanSpoken)
                 }
 
-                // Only the bar can finish the page, and only by arriving at the last word the allowed way.
-                if (!pageCompleted && source == TrackSource.BAR && nextIdx == wordCount - 1) {
+                // Only dragging across the last word (past ~70% of its pill) or accessibility step completes the page.
+                val reachedPageEnd = source == TrackSource.BAR &&
+                    safeIdx == wordCount - 1 &&
+                    intraProgress >= 0.70f
+                if (!pageCompleted && reachedPageEnd) {
                     pageCompleted = true
                     showReward = true
                     // Recorded now, not only when the screen next recomposes (idempotent: a story counts once).
@@ -1553,18 +1716,19 @@ fun TrackToReadScreen(
                     }
                 }
 
-                if (liveDrag) {
-                    // Track the child's finger 1:1 while clamping past the allowed frontier so a stray jump
-                    // cannot visually teleport past the next word.
-                    val maxDragFrac = if (reachedWordIndex >= wordCount - 1) {
-                        1f
-                    } else {
-                        ((reachedWordIndex + 1).coerceAtMost(wordCount - 1) + 1f) / wordCount.toFloat()
-                    }
-                    snapVisualProgress(clamped.coerceAtMost(maxDragFrac))
+                val targetRect = wordRects.getOrNull(safeIdx)
+                if (liveDrag && targetRect != null) {
+                    // Track the child's finger 1:1 horizontally clamped to the resolved word's pill span so
+                    // the pointed peak stays directly beneath the word being filled.
+                    val clampedCenterX = (liveFingerX ?: targetRect.centerX)
+                        .coerceIn(targetRect.left, targetRect.right)
+                    snapThumbAndFill(
+                        clampedCenterX - thumbWidthPx / 2f,
+                        targetRect.bottom + thumbGapPx,
+                        if (pageCompleted) 1f else intraProgress,
+                    )
                 } else {
-                    val snapped = if (pageCompleted) 1f else calculateSnappedTrackProgress(nextIdx, wordCount)
-                    settleVisualProgress(snapped)
+                    settleUnderWord(safeIdx, if (pageCompleted) 1f else 0.5f)
                 }
             }
         }
@@ -1687,19 +1851,13 @@ fun TrackToReadScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = if (pageCompleted) "You tracked the whole sentence! 🎉" else "Slide the tracker bar across the sentence:",
+                text = if (pageCompleted) "You tracked the whole sentence! 🎉" else "Slide your finger under each word:",
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (pageCompleted) VioletPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.SemiBold,
             )
 
             Spacer(modifier = Modifier.height(14.dp))
-
-            var barWidthPx by remember { mutableIntStateOf(0) }
-            val thumbWidth = ThumbWidth
-            val thumbHeight = ThumbHeight
-            val thumbWidthPx = with(LocalDensity.current) { thumbWidth.toPx() }
-            val tickIntervals = (wordCount - 1).coerceAtLeast(1)
 
             Row(
                 modifier = Modifier
@@ -1708,17 +1866,117 @@ fun TrackToReadScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
-                Column(
-                    modifier = Modifier.weight(1f, fill = false),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                // Inline under-word tracking stage: words + per-word pills ARE the track, with
+                // FingerSliderThumb gliding directly underneath each word's pill capsule.
+                Box(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .onGloballyPositioned { coords ->
+                            stageCoords = coords
+                            for (i in 0 until wordCount) {
+                                refreshRectForIndex(i)
+                            }
+                        }
+                        .pointerInput(pageIndex, attempt, wordCount, speakWhenTracked) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val pointerId = down.id
+                                // The tracking stage owns the gesture so vertical scrolling never steals horizontal drags.
+                                down.consume()
+                                val rects = wordRects.mapNotNull { it }
+                                if (rects.size != wordCount) return@awaitEachGesture
+
+                                isDraggingBar = true
+                                var dragged = false
+                                try {
+                                    // First touch: treat as a gentle chip tap until the finger moves past touchSlop
+                                    // (so a single tap on the last word can never finish the page).
+                                    val mayFirstStep = trackMayAdvance(
+                                        isFirstTouch = true,
+                                        dragged = false,
+                                        nowMs = down.uptimeMillis,
+                                        lastAdvanceMs = lastAdvanceMs,
+                                    )
+                                    val firstHit = resolveWordAtPoint(
+                                        x = down.position.x,
+                                        y = down.position.y,
+                                        wordRects = rects,
+                                        currentIndex = trackedWordIndex,
+                                        reachedIndex = reachedWordIndex,
+                                        mayAdvance = mayFirstStep,
+                                        hysteresisPx = 0f,
+                                    )
+                                    applyTrackedWord(
+                                        firstHit.wordIndex,
+                                        firstHit.intraWordProgress,
+                                        TrackSource.CHIP,
+                                        true,
+                                        down.position.x,
+                                    )
+
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                        if (!change.pressed) break
+                                        change.consume()
+                                        val dx = change.position.x - down.position.x
+                                        val dy = change.position.y - down.position.y
+                                        if (dx * dx + dy * dy > viewConfiguration.touchSlop * viewConfiguration.touchSlop) {
+                                            dragged = true
+                                        }
+                                        val mayStep = trackMayAdvance(
+                                            isFirstTouch = false,
+                                            dragged = dragged,
+                                            nowMs = change.uptimeMillis,
+                                            lastAdvanceMs = lastAdvanceMs,
+                                        )
+                                        val hit = resolveWordAtPoint(
+                                            x = change.position.x,
+                                            y = change.position.y,
+                                            wordRects = rects,
+                                            currentIndex = trackedWordIndex,
+                                            reachedIndex = reachedWordIndex,
+                                            mayAdvance = mayStep,
+                                            hysteresisPx = hysteresisPx,
+                                        )
+                                        applyTrackedWord(
+                                            hit.wordIndex,
+                                            hit.intraWordProgress,
+                                            if (dragged) TrackSource.BAR else TrackSource.CHIP,
+                                            true,
+                                            change.position.x,
+                                        )
+                                    }
+                                } finally {
+                                    isDraggingBar = false
+                                    settleUnderWord(trackedWordIndex, if (pageCompleted) 1f else 0.5f)
+                                }
+                            }
+                        }
+                        .semantics {
+                            contentDescription = "Inline sentence tracker"
+                            stateDescription = "Word ${trackedWordIndex + 1} of $wordCount"
+                            progressBarRangeInfo = ProgressBarRangeInfo(
+                                calculateSnappedTrackProgress(trackedWordIndex, wordCount),
+                                0f..1f,
+                                steps = (wordCount - 2).coerceAtLeast(0),
+                            )
+                            setProgress(action = { target ->
+                                val stepTo = accessibilityStepIndex(trackedWordIndex, wordCount, target)
+                                val nextIdx = trackNextIndex(stepTo, reachedWordIndex, mayAdvance = true)
+                                applyTrackedWord(nextIdx, 1f, TrackSource.BAR, false, null)
+                                true
+                            })
+                        },
                 ) {
-                    // Sentence Tracking Chips — Per-word text + dedicated pill capsule directly underneath each word
+                    // Sentence Tracking Chips — Per-word text + progressive pill capsule directly underneath each word.
+                    // Generous 54dp vertical row spacing & 56dp bottom padding leave clean room for the pointed thumb.
                     FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 4.dp),
+                            .padding(start = 4.dp, end = 4.dp, bottom = 56.dp),
                         horizontalArrangement = Arrangement.Center,
-                        verticalArrangement = Arrangement.Center,
+                        verticalArrangement = Arrangement.spacedBy(54.dp),
                     ) {
                         currentPage.words.forEachIndexed { idx, word ->
                             val isDone = pageCompleted || idx < trackedWordIndex
@@ -1745,16 +2003,15 @@ fun TrackToReadScreen(
                                 animationSpec = tween(durationMillis = 160),
                                 label = "wordPicAlpha",
                             )
-                            val pillBg by animateColorAsState(
+                            val pillBaseBg = if (isTricky) Color(0xFFFFEDD5) else Color.White
+                            val pillFillColor by animateColorAsState(
                                 targetValue = when {
-                                    isTricky && (isActive || isDone) -> Color(0xFFF97316)
-                                    isTricky -> Color(0xFFFFEDD5)
-                                    isActive -> TextDark
+                                    isTricky -> Color(0xFFF97316)
                                     isDone -> VioletPrimary
-                                    else -> Color.White
+                                    else -> TextDark
                                 },
                                 animationSpec = tween(durationMillis = 140),
-                                label = "wordPillBg",
+                                label = "wordPillFill",
                             )
                             val pillBorder by animateColorAsState(
                                 targetValue = when {
@@ -1770,22 +2027,18 @@ fun TrackToReadScreen(
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
-                                    .padding(horizontal = 5.dp, vertical = 2.dp)
-                                    .clickable {
-                                        updateTrackProgress(
-                                            (idx + 0.5f) / wordCount.toFloat(),
-                                            TrackSource.CHIP,
-                                            true,
-                                            false,
-                                            false,
-                                        )
-                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
                                     .padding(horizontal = 2.dp, vertical = 2.dp)
                                     .semantics {
                                         contentDescription = "${word.text}. " + (if (isTricky) "Tricky word. " else "") + when {
                                             isActive -> "Current word"
                                             isDone -> "Read"
                                             else -> "Upcoming word"
+                                        }
+                                        onClick {
+                                            val nextIdx = trackNextIndex(idx, reachedWordIndex, mayAdvance = true)
+                                            applyTrackedWord(nextIdx, 0.5f, TrackSource.CHIP, false, null)
+                                            true
                                         }
                                     },
                             ) {
@@ -1826,168 +2079,51 @@ fun TrackToReadScreen(
 
                                 Spacer(modifier = Modifier.height(4.dp))
 
-                                // Dedicated Per-Word Pill Capsule directly underneath the word
+                                // Dedicated Per-Word Progressive Pill Capsule directly underneath the word
                                 Box(
                                     modifier = Modifier
-                                        .widthIn(min = 40.dp)
-                                        .height(13.dp)
-                                        .clip(RoundedCornerShape(6.5.dp))
-                                        .background(pillBg)
-                                        .border(1.5.dp, pillBorder, RoundedCornerShape(6.5.dp)),
+                                        .widthIn(min = 44.dp)
+                                        .height(14.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(pillBaseBg)
+                                        .drawBehind {
+                                            val fillFraction = when {
+                                                isDone -> 1f
+                                                isActive -> activeWordFill.value.coerceIn(0f, 1f)
+                                                else -> 0f
+                                            }
+                                            if (fillFraction > 0f) {
+                                                drawRect(
+                                                    color = pillFillColor,
+                                                    size = Size(size.width * fillFraction, size.height),
+                                                )
+                                            }
+                                        }
+                                        .border(1.5.dp, pillBorder, RoundedCornerShape(7.dp))
+                                        .onGloballyPositioned { coords ->
+                                            pillCoords[idx] = coords
+                                            refreshRectForIndex(idx)
+                                        },
                                 )
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Smooth 1:1 Finger-Tracking Bar with Spring Settle & Pointed Thumb
-                    Box(
+                    // Pointed finger slider thumb gliding directly underneath the active word's pill
+                    // (placement-phase only via offset lambda — zero recomposition per drag frame)
+                    FingerSliderThumb(
+                        isDragging = isDraggingBar,
                         modifier = Modifier
-                            .widthIn(max = 380.dp)
-                            .fillMaxWidth(0.9f)
-                            .height(56.dp)
-                            .clip(RoundedCornerShape(28.dp))
-                            .background(SegmentEmpty)
-                            .border(2.dp, VioletPrimary, RoundedCornerShape(28.dp))
-                            .onSizeChanged { barWidthPx = it.width }
-                            .pointerInput(pageIndex, wordCount, speakWhenTracked) {
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false)
-                                    val pointerId = down.id
-                                    // The bar owns the gesture, so a parent that scrolls vertically never takes it over.
-                                    down.consume()
-                                    isDraggingBar = true
-                                    try {
-                                        if (barWidthPx > 0) {
-                                            // The first touch may only step on to a new word if the last advance was a
-                                            // moment ago (so repeated taps cannot finish the page); see trackMayAdvance.
-                                            val mayStep = trackMayAdvance(
-                                                isFirstTouch = true,
-                                                dragged = false,
-                                                nowMs = down.uptimeMillis,
-                                                lastAdvanceMs = lastAdvanceMs,
-                                            )
-                                            updateTrackProgress(
-                                                down.position.x / barWidthPx.toFloat(),
-                                                TrackSource.BAR,
-                                                mayStep,
-                                                true,
-                                                false,
-                                            )
-                                        }
-                                        var dragged = false
-                                        while (true) {
-                                            val event = awaitPointerEvent()
-                                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                                            if (!change.pressed) break
-                                            change.consume()
-                                            if (abs(change.position.x - down.position.x) > viewConfiguration.touchSlop) {
-                                                dragged = true
-                                            }
-                                            if (barWidthPx > 0) {
-                                                // A real drag keeps moving on, at most one new word per 80 ms; a wobbling
-                                                // finger on a tap does not move on at all (see trackMayAdvance).
-                                                val mayStep = trackMayAdvance(
-                                                    isFirstTouch = false,
-                                                    dragged = dragged,
-                                                    nowMs = change.uptimeMillis,
-                                                    lastAdvanceMs = lastAdvanceMs,
-                                                )
-                                                updateTrackProgress(
-                                                    change.position.x / barWidthPx.toFloat(),
-                                                    TrackSource.BAR,
-                                                    mayStep,
-                                                    true,
-                                                    true,
-                                                )
-                                            }
-                                        }
-                                    } finally {
-                                        isDraggingBar = false
-                                        val settleTarget = if (pageCompleted) {
-                                            1f
-                                        } else {
-                                            calculateSnappedTrackProgress(trackedWordIndex, wordCount)
-                                        }
-                                        settleVisualProgress(settleTarget)
-                                    }
-                                }
-                            }
-                            .semantics {
-                                contentDescription = "Sentence tracker bar"
-                                stateDescription = "Word ${trackedWordIndex + 1} of $wordCount"
-                                // One step per word, so a screen reader or switch user can move along the sentence
-                                // (and finish the page) without dragging.
-                                progressBarRangeInfo = ProgressBarRangeInfo(
-                                    calculateSnappedTrackProgress(trackedWordIndex, wordCount),
-                                    0f..1f,
-                                    steps = (wordCount - 2).coerceAtLeast(0),
+                            .align(Alignment.TopStart)
+                            .offset {
+                                IntOffset(
+                                    thumbX.value.roundToInt(),
+                                    thumbY.value.roundToInt(),
                                 )
-                                setProgress(action = { target ->
-                                    val stepTo = accessibilityStepIndex(trackedWordIndex, wordCount, target)
-                                    updateTrackProgress(
-                                        (stepTo + 0.5f) / wordCount.toFloat(),
-                                        TrackSource.BAR,
-                                        true,
-                                        false,
-                                        false,
-                                    )
-                                    true
-                                })
-                            },
-                    ) {
-                        // Draw-phase progress fill (zero recomposition & zero layout pass per drag frame)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .drawBehind {
-                                    val fraction = visualProgress.value.coerceIn(0f, 1f)
-                                    if (fraction > 0f) {
-                                        drawRect(
-                                            color = VioletPrimary,
-                                            size = Size(size.width * fraction, size.height),
-                                        )
-                                    }
-                                },
-                        )
-
-                        // Word stop tick dividers
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            repeat(tickIntervals) { idx ->
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .background(Color.Transparent),
-                                ) {
-                                    if (idx < tickIntervals - 1) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.CenterEnd)
-                                                .width(2.dp)
-                                                .fillMaxHeight()
-                                                .background(Color.White.copy(alpha = 0.5f)),
-                                        )
-                                    }
-                                }
                             }
-                        }
-
-                        // Pointed thumb tracking 1:1 in placement phase (zero recomposition per frame)
-                        FingerSliderThumb(
-                            isDragging = isDraggingBar,
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .offset {
-                                    IntOffset(
-                                        trackThumbOffsetPx(barWidthPx, thumbWidthPx, visualProgress.value),
-                                        0,
-                                    )
-                                }
-                                .size(width = thumbWidth, height = thumbHeight),
-                        )
-                    }
+                            .graphicsLayer { alpha = if (hasThumbPosition) 1f else 0f }
+                            .size(width = thumbWidth, height = thumbHeight),
+                    )
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -2002,7 +2138,7 @@ fun TrackToReadScreen(
                         reachedWordIndex = 0
                         pageCompleted = false
                         showReward = false
-                        snapVisualProgress(0f)
+                        hasThumbPosition = false
                     },
                     enabled = checkEnabled,
                     shape = RoundedCornerShape(16.dp),
@@ -2042,7 +2178,7 @@ fun TrackToReadScreen(
                             pageCompleted = false
                             showReward = false
                             attempt++
-                            snapVisualProgress(0f)
+                            settleUnderWord(0, 0.5f)
                         },
                         modifier = Modifier.height(52.dp),
                     ) {
@@ -2057,7 +2193,7 @@ fun TrackToReadScreen(
                                 reachedWordIndex = 0
                                 pageCompleted = false
                                 showReward = false
-                                snapVisualProgress(0f)
+                                hasThumbPosition = false
                             },
                             modifier = Modifier.height(52.dp),
                         ) {

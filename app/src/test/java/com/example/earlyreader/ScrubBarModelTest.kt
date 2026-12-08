@@ -943,4 +943,64 @@ class ScrubBarModelTest {
         assertEquals(0, calculateTrackedIndexWithHysteresis(progress = 0.1f, wordCount = words, currentIndex = -2))
         assertEquals(4, calculateTrackedIndexWithHysteresis(progress = 0.9f, wordCount = words, currentIndex = 99))
     }
+
+    @Test
+    fun testResolveWordAtPointSingleAndMultiLine() {
+        // 2-row wrapped sentence:
+        // Row 0 (pill y: 40..54): word 0 [0..100], word 1 [120..220], word 2 [240..340]
+        // Row 1 (pill y: 150..164): word 3 [40..140], word 4 [160..260]
+        val rects = listOf(
+            WordTrackRect(left = 0f, right = 100f, top = 40f, bottom = 54f),
+            WordTrackRect(left = 120f, right = 220f, top = 40f, bottom = 54f),
+            WordTrackRect(left = 240f, right = 340f, top = 40f, bottom = 54f),
+            WordTrackRect(left = 40f, right = 140f, top = 150f, bottom = 164f),
+            WordTrackRect(left = 160f, right = 260f, top = 150f, bottom = 164f),
+        )
+
+        // 1. Single-line intra-word progress (0..1) while finger is directly underneath word 0's pill (y = 75)
+        val startHit = resolveWordAtPoint(x = 0f, y = 75f, wordRects = rects, currentIndex = 0, reachedIndex = 0)
+        assertEquals(0, startHit.wordIndex)
+        assertEquals(0f, startHit.intraWordProgress, 0.001f)
+
+        val midHit = resolveWordAtPoint(x = 50f, y = 75f, wordRects = rects, currentIndex = 0, reachedIndex = 0)
+        assertEquals(0, midHit.wordIndex)
+        assertEquals(0.5f, midHit.intraWordProgress, 0.001f)
+
+        // 2. Hysteresis dead-zone around midpoint (110f) between word 0 (right=100) and word 1 (left=120)
+        // With hysteresisPx = 8f, staying on word 0 holds up to 118f, crosses to word 1 past 118f
+        val stillWord0 = resolveWordAtPoint(x = 117f, y = 75f, wordRects = rects, currentIndex = 0, reachedIndex = 0, hysteresisPx = 8f)
+        assertEquals(0, stillWord0.wordIndex)
+
+        val enterWord1 = resolveWordAtPoint(x = 125f, y = 75f, wordRects = rects, currentIndex = 0, reachedIndex = 0, hysteresisPx = 8f)
+        assertEquals(1, enterWord1.wordIndex)
+        assertEquals(0.05f, enterWord1.intraWordProgress, 0.001f)
+
+        // Wobbling slightly back across midpoint (110f) while on word 1 stays on word 1 down to 102f
+        val wobbleBack = resolveWordAtPoint(x = 104f, y = 75f, wordRects = rects, currentIndex = 1, reachedIndex = 1, hysteresisPx = 8f)
+        assertEquals(1, wobbleBack.wordIndex)
+        val crossBack = resolveWordAtPoint(x = 98f, y = 75f, wordRects = rects, currentIndex = 1, reachedIndex = 1, hysteresisPx = 8f)
+        assertEquals(0, crossBack.wordIndex)
+
+        // 3. Anti-skip frontier cap: trying to jump from word 0 straight to word 4 on row 1 caps at word 1
+        val skipAttempt = resolveWordAtPoint(x = 220f, y = 175f, wordRects = rects, currentIndex = 0, reachedIndex = 0)
+        assertEquals(1, skipAttempt.wordIndex)
+
+        // When mayAdvance = false, cannot move past reachedIndex even by 1 word
+        val blockedAdvance = resolveWordAtPoint(x = 170f, y = 75f, wordRects = rects, currentIndex = 0, reachedIndex = 0, mayAdvance = false)
+        assertEquals(0, blockedAdvance.wordIndex)
+
+        // 4. Multi-line transition: once word 2 (end of Row 0) is reached, moving finger down to Row 1 (y = 175) hits word 3
+        val row1Hit = resolveWordAtPoint(x = 90f, y = 175f, wordRects = rects, currentIndex = 2, reachedIndex = 2)
+        assertEquals(3, row1Hit.wordIndex)
+        assertEquals(0.5f, row1Hit.intraWordProgress, 0.001f)
+
+        // Sliding across Row 1 to word 4 reaches 100% of the last word
+        val lastWordHit = resolveWordAtPoint(x = 250f, y = 175f, wordRects = rects, currentIndex = 3, reachedIndex = 3)
+        assertEquals(4, lastWordHit.wordIndex)
+        assertEquals(0.9f, lastWordHit.intraWordProgress, 0.001f)
+
+        // 5. Empty word list clamps safely
+        val emptyHit = resolveWordAtPoint(x = 50f, y = 50f, wordRects = emptyList(), currentIndex = 0, reachedIndex = 0)
+        assertEquals(WordTrackHit(0, 0f), emptyHit)
+    }
 }
