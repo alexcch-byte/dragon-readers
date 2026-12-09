@@ -131,6 +131,21 @@ data class SentenceLabLevel(
 /** The tokens a child places for [sentence]: its words, then its ending mark on its own ("The cat sat." -> The, cat, sat, "."). */
 fun buildTokens(sentence: String): List<String> = sentence.dropLast(1).split(" ") + sentence.takeLast(1)
 
+/**
+ * Joins placed Sentence Lab Level 6 tokens for read-aloud, attaching sentence-ending
+ * punctuation (`.`, `?`, `!`) directly to the preceding word with no extra space.
+ */
+fun joinBuiltTokens(tokens: List<String>): String {
+    val sb = StringBuilder()
+    for (token in tokens) {
+        if (sb.isNotEmpty() && token !in setOf(".", "?", "!")) {
+            sb.append(' ')
+        }
+        sb.append(token)
+    }
+    return sb.toString()
+}
+
 object SentenceLabData {
     val level1 = SentenceLabLevel(
         id = "nouns",
@@ -1064,7 +1079,11 @@ fun SentenceLabScreen(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                val textToSpeak = if (placedTokens.isNotEmpty()) placedTokens.joinToString(" ") else curBuildItem.text
+                                val textToSpeak = if (placedTokens.isNotEmpty()) {
+                                    joinBuiltTokens(placedTokens)
+                                } else {
+                                    "Tap some words first."
+                                }
                                 onSpeakSentence(textToSpeak)
                             },
                             modifier = Modifier.height(46.dp),

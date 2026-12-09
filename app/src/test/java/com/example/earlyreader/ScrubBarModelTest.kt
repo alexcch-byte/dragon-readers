@@ -16,6 +16,7 @@ import com.example.earlyreader.ui.scrub.ThumbWidth
 import com.example.earlyreader.ui.scrub.segmentBoundaries
 import com.example.earlyreader.ui.sentences.SentenceLabData
 import com.example.earlyreader.ui.sentences.buildTokens
+import com.example.earlyreader.ui.sentences.joinBuiltTokens
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -412,11 +413,32 @@ class ScrubBarModelTest {
         // Short vowel phonemes: all five must differ, so "hat" and "hot" (and "cat" and "cot") sound out differently
         assertEquals("ah", sounds["a"])
         assertEquals("eh", sounds["e"])
-        assertEquals("ih", sounds["i"])
+        assertEquals("ihh", sounds["i"])
         assertEquals("aw", sounds["o"])
         assertEquals("uh", sounds["u"])
         assertNotEquals("a and o must not be sounded the same", sounds["a"], sounds["o"])
         assertEquals("All five short vowels must have different sounds", 5, listOf("a", "e", "i", "o", "u").map { sounds[it] }.toSet().size)
+
+        // No phoneme respelling may use strings US English TTS spells out as letter names
+        val forbiddenSpelledOut = setOf("ih", "fff", "mmm", "nnn", "sss", "zzz", "ks", "shh")
+        for ((grapheme, respelling) in sounds) {
+            assertFalse(
+                "Phoneme '$grapheme' uses TTS-spelled-out respelling '$respelling'",
+                respelling in forbiddenSpelledOut,
+            )
+        }
+        assertEquals("fuh", sounds["f"])
+        assertEquals("fuh", sounds["ff"])
+        assertEquals("muh", sounds["m"])
+        assertEquals("nuh", sounds["n"])
+        assertEquals("suh", sounds["s"])
+        assertEquals("suh", sounds["ss"])
+        assertEquals("zuh", sounds["z"])
+        assertEquals("zuh", sounds["zz"])
+        assertEquals("kuss", sounds["x"])
+        assertEquals("shuh", sounds["sh"])
+        assertEquals("ungh", sounds["ng"])
+        assertEquals("unk", sounds["nk"])
     }
 
     @Test
@@ -1002,5 +1024,18 @@ class ScrubBarModelTest {
         // 5. Empty word list clamps safely
         val emptyHit = resolveWordAtPoint(x = 50f, y = 50f, wordRects = emptyList(), currentIndex = 0, reachedIndex = 0)
         assertEquals(WordTrackHit(0, 0f), emptyHit)
+    }
+
+    @Test
+    fun testJoinBuiltTokensAttachesPunctuationWithoutSpace() {
+        assertEquals("", joinBuiltTokens(emptyList()))
+        assertEquals("The cat sat.", joinBuiltTokens(listOf("The", "cat", "sat", ".")))
+        assertEquals("Do you like soup?", joinBuiltTokens(listOf("Do", "you", "like", "soup", "?")))
+        assertEquals("Run fast!", joinBuiltTokens(listOf("Run", "fast", "!")))
+        assertEquals("The cat", joinBuiltTokens(listOf("The", "cat")))
+        // Every Level 6 build item round-trips cleanly through buildTokens -> joinBuiltTokens
+        for (item in SentenceLabData.level6.buildItems) {
+            assertEquals(item.text, joinBuiltTokens(buildTokens(item.text)))
+        }
     }
 }

@@ -650,7 +650,7 @@ object StoryBank {
                     WordData(text = "for", segments = emptyList(), sight = true),
                     WordData(text = "the", segments = emptyList(), sight = true),
                     WordData(text = "king!", segments = listOf("k", "i", "ng"), img = "👑"),
-                    WordData(text = "Clang,", segments = listOf("c", "l", "a", "ng")),
+                    WordData(text = "Clang,", segments = listOf("C", "l", "a", "ng")),
                     WordData(text = "ring!", segments = listOf("r", "i", "ng"), img = "💍"),
                 )
             )

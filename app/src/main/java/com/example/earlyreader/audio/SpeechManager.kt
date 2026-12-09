@@ -248,13 +248,13 @@ class SpeechManager(context: Context) : TextToSpeech.OnInitListener {
         // "hot" (and "cat"/"cot") no longer sound out the same. A digraph or double letter is ONE entry
         // (ck, ll, ng, qu, ...), and stories segment words that way, so it makes one sound.
         val phonemeSounds: Map<String, String> = mapOf(
-            "a" to "ah", "e" to "eh", "i" to "ih", "o" to "aw", "u" to "uh",
-            "b" to "buh", "c" to "kuh", "d" to "duh", "f" to "fff", "g" to "guh",
-            "h" to "huh", "j" to "juh", "k" to "kuh", "l" to "luh", "m" to "mmm",
-            "n" to "nnn", "p" to "puh", "q" to "kwuh", "qu" to "kwuh", "r" to "ruh", "s" to "sss",
-            "t" to "tuh", "v" to "vuh", "w" to "wuh", "x" to "ks", "y" to "yuh", "z" to "zzz",
-            "sh" to "shh", "ch" to "chuh", "th" to "thuh", "ng" to "ing", "nk" to "ink",
-            "ck" to "kuh", "ll" to "luh", "ss" to "sss", "ff" to "fff", "zz" to "zzz",
+            "a" to "ah", "e" to "eh", "i" to "ihh", "o" to "aw", "u" to "uh",
+            "b" to "buh", "c" to "kuh", "d" to "duh", "f" to "fuh", "g" to "guh",
+            "h" to "huh", "j" to "juh", "k" to "kuh", "l" to "luh", "m" to "muh",
+            "n" to "nuh", "p" to "puh", "q" to "kwuh", "qu" to "kwuh", "r" to "ruh", "s" to "suh",
+            "t" to "tuh", "v" to "vuh", "w" to "wuh", "x" to "kuss", "y" to "yuh", "z" to "zuh",
+            "sh" to "shuh", "ch" to "chuh", "th" to "thuh", "ng" to "ungh", "nk" to "unk",
+            "ck" to "kuh", "ll" to "luh", "ss" to "suh", "ff" to "fuh", "zz" to "zuh",
         )
 
         /** Pairs of adjacent single-letter segments that must be one segment instead (checked by the unit tests). */
